@@ -1,10 +1,12 @@
 import {
+  checkCreateRateLimit,
   MIN_PASSWORD_LENGTH,
   errorResponse,
   hashPassword,
   logAccessEvent,
   parseGateMode,
   readJsonBody,
+  rateLimitResponse,
   type GateletEnv,
   validateLinks,
   validateSlug,
@@ -28,6 +30,15 @@ export async function onRequestPost(context: {
       503,
       'database_unavailable',
       'Database binding unavailable. Add GATELET_DB to wrangler.jsonc.',
+    )
+  }
+
+  const createRateLimit = await checkCreateRateLimit(db, context.request)
+
+  if (createRateLimit.limited) {
+    return rateLimitResponse(
+      'Too many gates created from this client. Try again later.',
+      createRateLimit.retryAfterSeconds,
     )
   }
 

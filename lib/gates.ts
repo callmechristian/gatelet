@@ -43,11 +43,20 @@ type GateLinkRow = {
   destination_url: string
 }
 
+type CountRow = {
+  total: number | string
+}
+
 type TurnstileVerifyResponse = {
   success?: boolean
 }
 
 type EventType = 'create' | 'pass' | 'fail' | 'reveal'
+
+type RateLimitResult = {
+  limited: boolean
+  retryAfterSeconds: number
+}
 
 export type GateRecord = {
   id: string
@@ -62,6 +71,10 @@ const encoder = new TextEncoder()
 const PASSWORD_ITERATIONS = 120000
 const PASSWORD_KEY_LENGTH = 256
 const PASSWORD_SALT_BYTES = 16
+const CREATE_RATE_LIMIT_MAX = 5
+const CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
+const FAILED_UNLOCK_RATE_LIMIT_MAX = 8
+const FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
 
 export const MAX_LINKS = 5
 export const MIN_PASSWORD_LENGTH = 4
@@ -89,6 +102,29 @@ export function errorResponse(
     payload,
     { status },
   )
+}
+
+export function rateLimitResponse(
+  message: string,
+  retryAfterSeconds: number,
+  redirectUrl?: string,
+) {
+  const payload: ApiErrorPayload = {
+    ok: false,
+    error: 'rate_limited',
+    message,
+  }
+
+  if (redirectUrl) {
+    payload.redirectUrl = redirectUrl
+  }
+
+  return Response.json(payload, {
+    status: 429,
+    headers: {
+      'Retry-After': String(Math.max(1, retryAfterSeconds)),
+    },
+  })
 }
 
 export function getFailureRedirectUrl(request: Request, env: GateletEnv) {
@@ -292,8 +328,7 @@ export async function logAccessEvent(
   request: Request,
 ) {
   const userAgent = request.headers.get('user-agent')
-  const ip = request.headers.get('cf-connecting-ip')
-  const ipHash = ip ? await digestHex(ip) : null
+  const ipHash = await getRequestFingerprintHash(request)
 
   await db
     .prepare(
@@ -332,6 +367,60 @@ export async function verifyTurnstile(
 
   const result = (await response.json()) as TurnstileVerifyResponse
   return result.success === true
+}
+
+export async function checkCreateRateLimit(
+  db: GateletDatabase,
+  request: Request,
+): Promise<RateLimitResult> {
+  const fingerprintHash = await getRequestFingerprintHash(request)
+
+  if (!fingerprintHash) {
+    return {
+      limited: false,
+      retryAfterSeconds: CREATE_RATE_LIMIT_WINDOW_MINUTES * 60,
+    }
+  }
+
+  const count = await countRecentEventsByFingerprint(
+    db,
+    'create',
+    fingerprintHash,
+    CREATE_RATE_LIMIT_WINDOW_MINUTES,
+  )
+
+  return {
+    limited: count >= CREATE_RATE_LIMIT_MAX,
+    retryAfterSeconds: CREATE_RATE_LIMIT_WINDOW_MINUTES * 60,
+  }
+}
+
+export async function checkFailedUnlockRateLimit(
+  db: GateletDatabase,
+  gateId: string,
+  request: Request,
+): Promise<RateLimitResult> {
+  const fingerprintHash = await getRequestFingerprintHash(request)
+
+  if (!fingerprintHash) {
+    return {
+      limited: false,
+      retryAfterSeconds: FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES * 60,
+    }
+  }
+
+  const count = await countRecentEventsByFingerprint(
+    db,
+    'fail',
+    fingerprintHash,
+    FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
+    gateId,
+  )
+
+  return {
+    limited: count >= FAILED_UNLOCK_RATE_LIMIT_MAX,
+    retryAfterSeconds: FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES * 60,
+  }
 }
 
 function isHttpUrl(value: string) {
@@ -373,6 +462,61 @@ async function derivePasswordHash(
 async function digestHex(value: string) {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value))
   return bytesToHex(new Uint8Array(digest))
+}
+
+async function getRequestFingerprintHash(request: Request) {
+  const forwardedFor = request.headers.get('x-forwarded-for')
+  const forwardedIp = forwardedFor?.split(',')[0]?.trim() ?? ''
+  const ip =
+    request.headers.get('cf-connecting-ip')?.trim() ||
+    forwardedIp ||
+    request.headers.get('x-real-ip')?.trim() ||
+    ''
+
+  if (ip) {
+    return digestHex(`ip:${ip}`)
+  }
+
+  const userAgent = request.headers.get('user-agent')?.trim() ?? ''
+  const acceptLanguage = request.headers.get('accept-language')?.trim() ?? ''
+
+  if (!userAgent) {
+    return null
+  }
+
+  return digestHex(`ua:${userAgent}|lang:${acceptLanguage}`)
+}
+
+async function countRecentEventsByFingerprint(
+  db: GateletDatabase,
+  eventType: EventType,
+  fingerprintHash: string,
+  windowMinutes: number,
+  gateId?: string,
+) {
+  const query = gateId
+    ? `SELECT COUNT(*) AS total
+       FROM access_events
+       WHERE event_type = ?
+         AND ip_hash = ?
+         AND gate_id = ?
+         AND datetime(created_at) >= datetime('now', ?)`
+    : `SELECT COUNT(*) AS total
+       FROM access_events
+       WHERE event_type = ?
+         AND ip_hash = ?
+         AND datetime(created_at) >= datetime('now', ?)`
+
+  const bindings = gateId
+    ? [eventType, fingerprintHash, gateId, `-${windowMinutes} minutes`]
+    : [eventType, fingerprintHash, `-${windowMinutes} minutes`]
+
+  const row = await db
+    .prepare(query)
+    .bind(...bindings)
+    .first<CountRow>()
+
+  return Number(row?.total ?? 0)
 }
 
 function bytesToHex(value: Uint8Array) {

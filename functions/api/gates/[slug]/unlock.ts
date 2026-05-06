@@ -1,4 +1,5 @@
 import {
+  checkFailedUnlockRateLimit,
   errorResponse,
   findGateBySlug,
   getFailureRedirectUrl,
@@ -6,6 +7,7 @@ import {
   logAccessEvent,
   normalizeSlug,
   readJsonBody,
+  rateLimitResponse,
   verifyPassword,
   verifyTurnstile,
   type GateletEnv,
@@ -48,13 +50,26 @@ export async function onRequestPost(context: {
     return errorResponse(404, 'gate_not_found', 'Gate not found.')
   }
 
+  const failureRedirectUrl = getFailureRedirectUrl(context.request, context.env)
+  const failedUnlockRateLimit = await checkFailedUnlockRateLimit(
+    db,
+    gate.id,
+    context.request,
+  )
+
+  if (failedUnlockRateLimit.limited) {
+    return rateLimitResponse(
+      'Too many failed attempts for this gate. Try again later.',
+      failedUnlockRateLimit.retryAfterSeconds,
+      failureRedirectUrl,
+    )
+  }
+
   const body = await readJsonBody<UnlockGateRequest>(context.request)
 
   if (!body) {
     return errorResponse(400, 'invalid_json', 'Request body must be valid JSON.')
   }
-
-  const failureRedirectUrl = getFailureRedirectUrl(context.request, context.env)
 
   if (gate.mode !== 'password') {
     const turnstileSecret = context.env.TURNSTILE_SECRET_KEY?.trim()

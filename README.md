@@ -39,6 +39,7 @@ npm run lint
 - CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
 - CAPTCHA and combined modes now render Turnstile on the public gate page when both keys are available.
+- Basic abuse controls are enabled in D1: gate creation is limited to 5 successful creates per client per hour, and failed unlocks are limited to 8 attempts per gate per client per 15 minutes.
 
 ## Local Phase 1 Flow
 
