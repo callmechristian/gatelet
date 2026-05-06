@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "db:migrate:local": "wrangler d1 migrations apply gatelet-local --local",
     "lint": "eslint .",
     "preview": "vite preview",
     "preview:cf": "npm run build && wrangler pages dev dist",

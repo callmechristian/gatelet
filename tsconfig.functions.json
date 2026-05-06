@@ -15,5 +15,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["functions/**/*.ts"]
+  "include": ["functions/**/*.ts", "lib/**/*.ts"]
 }

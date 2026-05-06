@@ -1,0 +1,116 @@
+import {
+  errorResponse,
+  findGateBySlug,
+  getFailureRedirectUrl,
+  getGateLinks,
+  logAccessEvent,
+  normalizeSlug,
+  readJsonBody,
+  verifyPassword,
+  verifyTurnstile,
+  type GateletEnv,
+} from '../../../../lib/gates'
+
+type UnlockGateRequest = {
+  password?: unknown
+  captchaToken?: unknown
+}
+
+export async function onRequestPost(context: {
+  env: GateletEnv
+  params: {
+    slug?: string | string[]
+  }
+  request: Request
+}) {
+  const db = context.env.GATELET_DB
+
+  if (!db) {
+    return errorResponse(
+      503,
+      'database_unavailable',
+      'Database binding unavailable. Add GATELET_DB to wrangler.jsonc.',
+    )
+  }
+
+  const rawSlug = Array.isArray(context.params.slug)
+    ? context.params.slug[0] ?? ''
+    : context.params.slug ?? ''
+  const slug = normalizeSlug(rawSlug)
+
+  if (!slug) {
+    return errorResponse(404, 'gate_not_found', 'Gate not found.')
+  }
+
+  const gate = await findGateBySlug(db, slug)
+
+  if (!gate || gate.status !== 'active') {
+    return errorResponse(404, 'gate_not_found', 'Gate not found.')
+  }
+
+  const body = await readJsonBody<UnlockGateRequest>(context.request)
+
+  if (!body) {
+    return errorResponse(400, 'invalid_json', 'Request body must be valid JSON.')
+  }
+
+  const failureRedirectUrl = getFailureRedirectUrl(context.request, context.env)
+
+  if (gate.mode !== 'password') {
+    const turnstileSecret = context.env.TURNSTILE_SECRET_KEY?.trim()
+
+    if (!turnstileSecret) {
+      return errorResponse(
+        503,
+        'captcha_unavailable',
+        'CAPTCHA verification is not configured yet.',
+      )
+    }
+
+    const captchaToken =
+      typeof body.captchaToken === 'string' ? body.captchaToken.trim() : ''
+
+    if (!captchaToken) {
+      return errorResponse(400, 'captcha_required', 'CAPTCHA token required.')
+    }
+
+    const captchaValid = await verifyTurnstile(
+      turnstileSecret,
+      captchaToken,
+      context.request,
+    )
+
+    if (!captchaValid) {
+      await logAccessEvent(db, gate.id, 'fail', context.request)
+      return errorResponse(
+        401,
+        'captcha_invalid',
+        'CAPTCHA verification failed.',
+        failureRedirectUrl,
+      )
+    }
+  }
+
+  if (gate.mode !== 'captcha') {
+    const password = typeof body.password === 'string' ? body.password.trim() : ''
+    const passwordValid = await verifyPassword(password, gate.passwordHash)
+
+    if (!passwordValid) {
+      await logAccessEvent(db, gate.id, 'fail', context.request)
+      return errorResponse(
+        401,
+        'invalid_password',
+        'Invalid password.',
+        failureRedirectUrl,
+      )
+    }
+  }
+
+  const links = await getGateLinks(db, gate.id)
+  await logAccessEvent(db, gate.id, 'reveal', context.request)
+
+  return Response.json({
+    ok: true,
+    links,
+  })
+}

@@ -15,6 +15,7 @@ Phase 1 scaffold for Gatelet, a Cloudflare-hosted service that gates links behin
 npm install
 npm run dev
 npm run build
+npm run db:migrate:local
 npm run preview
 npm run preview:cf
 npm run deploy:cf
@@ -28,6 +29,35 @@ npm run lint
 - `migrations/` contains the starting D1 schema for gates, gate links, and access events.
 - `public/_redirects` keeps slug routes on the SPA while preserving API routes.
 - `wrangler.jsonc` is the Cloudflare Pages source of truth for local and deployed configuration.
+
+## Runtime Notes
+
+- The gate APIs expect a D1 binding named `GATELET_DB`.
+- Local Pages development is prewired to a persisted local D1 database named `gatelet-local`.
+- Replace the synthetic D1 `database_id` in `wrangler.jsonc` with a real D1 database before deploying.
+- Failed challenge attempts redirect to `FAILURE_REDIRECT_URL` when configured, otherwise they fall back to `/denied`.
+- Password-only gates work once D1 is bound.
+- CAPTCHA modes also require a `TURNSTILE_SECRET_KEY` secret before unlock is available.
+
+## Local Phase 1 Flow
+
+Use the Cloudflare runtime locally for any gate creation or unlock testing. `npm run dev` only runs the React frontend and does not execute Pages Functions.
+
+```bash
+npm install
+npm run db:migrate:local
+npm run preview:cf
+```
+
+That gives you:
+
+- the SPA frontend from `dist/`
+- Pages Functions under `/api/*`
+- a persisted local D1 database backing `GATELET_DB`
+
+If you want to test CAPTCHA modes locally later, add `TURNSTILE_SECRET_KEY` to a `.dev.vars` file beside `wrangler.jsonc`.
+
+You can also add `FAILURE_REDIRECT_URL` to `.dev.vars` to send failed unlock attempts to an external ad page instead of the built-in fallback route.
 
 ## Phase 1 Focus
 

@@ -6,5 +6,14 @@
   "observability": {
     "enabled": true
   },
-  "upload_source_maps": true
+  "upload_source_maps": true,
+  // Local-first D1 binding for Pages dev. Replace with your real D1 database before deploy.
+  "d1_databases": [
+    {
+      "binding": "GATELET_DB",
+      "database_name": "gatelet-local",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "preview_database_id": "gatelet-local"
+    }
+  ]
 }
