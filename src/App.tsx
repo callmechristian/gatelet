@@ -22,6 +22,14 @@ type CreateGateResponse = {
   gate: CreatedGate
 }
 
+type GateAvailabilityResponse = {
+  ok: true
+  availability: {
+    available: boolean
+    message: string
+  }
+}
+
 type PublicGate = {
   slug: string
   mode: GateMode
@@ -127,6 +135,14 @@ function getCurrentRoute() {
   return window.location.pathname.replace(/^\/+|\/+$/g, '')
 }
 
+function getAppOrigin() {
+  if (typeof window === 'undefined') {
+    return 'https://www.gatelet.com'
+  }
+
+  return window.location.origin
+}
+
 async function readApiPayload<T>(response: Response) {
   try {
     return (await response.json()) as T
@@ -206,6 +222,10 @@ function BuilderPage() {
   const [slug, setSlug] = useState('drop')
   const [mode, setMode] = useState<GateMode>('captcha')
   const [password, setPassword] = useState('')
+  const [slugStatus, setSlugStatus] = useState<
+    'idle' | 'checking' | 'available' | 'unavailable' | 'error'
+  >('checking')
+  const [slugMessage, setSlugMessage] = useState('Checking path…')
   const [createState, setCreateState] = useState<
     'idle' | 'submitting' | 'success' | 'error'
   >('idle')
@@ -222,14 +242,16 @@ function BuilderPage() {
   const overflowCount = Math.max(validLinks.length - MAX_LINKS, 0)
   const normalizedSlug = normalizeSlug(slug)
   const slugReady = normalizedSlug.length >= 3
+  const slugAvailable = slugStatus === 'available'
   const draftGateUrl = normalizedSlug
-    ? `https://www.gatelet.com/${normalizedSlug}`
-    : 'https://www.gatelet.com/your-gate'
+    ? `${getAppOrigin()}/${normalizedSlug}`
+    : `${getAppOrigin()}/your-gate`
   const gateUrl = createdGate?.url ?? draftGateUrl
   const requiresPassword = mode !== 'captcha'
   const passwordReady = !requiresPassword || password.trim().length >= 4
   const formReady =
     slugReady &&
+    slugAvailable &&
     validLinks.length > 0 &&
     invalidLinks.length === 0 &&
     passwordReady &&
@@ -241,6 +263,68 @@ function BuilderPage() {
     setCreatedGate(null)
     setCopyState('idle')
   }
+
+  function resetSlugAvailability(value: string) {
+    const nextSlug = normalizeSlug(value)
+
+    if (nextSlug.length >= 3) {
+      setSlugStatus('checking')
+      setSlugMessage('Checking path…')
+      return
+    }
+
+    setSlugStatus('idle')
+    setSlugMessage('')
+  }
+
+  useEffect(() => {
+    if (!normalizedSlug || normalizedSlug.length < 3 || createdGate) {
+      return
+    }
+
+    const abortController = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `/api/gates/${encodeURIComponent(normalizedSlug)}/availability`,
+          {
+            headers: {
+              accept: 'application/json',
+            },
+            signal: abortController.signal,
+          },
+        )
+
+        const payload = await readApiPayload<GateAvailabilityResponse | ApiError>(response)
+
+        if (!response.ok || !payload || !payload.ok) {
+          setSlugStatus('error')
+          setSlugMessage(
+            getApiErrorMessage(
+              payload as ApiError | null,
+              'Could not check path. If you are running locally, use npm run dev.',
+            ),
+          )
+          return
+        }
+
+        setSlugStatus(payload.availability.available ? 'available' : 'unavailable')
+        setSlugMessage(payload.availability.message)
+      } catch {
+        if (abortController.signal.aborted) {
+          return
+        }
+
+        setSlugStatus('error')
+        setSlugMessage('Could not check path. If you are running locally, use npm run dev.')
+      }
+    }, 250)
+
+    return () => {
+      abortController.abort()
+      window.clearTimeout(timer)
+    }
+  }, [createdGate, normalizedSlug])
 
   async function handleCreateGate() {
     if (!formReady || createState === 'submitting' || createdGate) {
@@ -273,7 +357,7 @@ function BuilderPage() {
         setCreateMessage(
           getApiErrorMessage(
             payload as ApiError | null,
-            'Could not create gate. If you are running locally, use npm run preview:cf.',
+            'Could not create gate. If you are running locally, use npm run dev.',
           ),
         )
         return
@@ -284,9 +368,7 @@ function BuilderPage() {
       setCreateMessage('Gate created.')
     } catch {
       setCreateState('error')
-      setCreateMessage(
-        'Could not create gate. If you are running locally, use npm run preview:cf.',
-      )
+      setCreateMessage('Could not create gate. If you are running locally, use npm run dev.')
     }
   }
 
@@ -346,10 +428,24 @@ function BuilderPage() {
                 value={slug}
                 onChange={(event) => {
                   resetCreationState()
+                  resetSlugAvailability(event.target.value)
                   setSlug(event.target.value)
                 }}
                 placeholder="drop"
               />
+              {slugMessage ? (
+                <p
+                  className={`helper ${
+                    slugStatus === 'available'
+                      ? 'helper--success'
+                      : slugStatus === 'unavailable' || slugStatus === 'error'
+                        ? 'helper--error'
+                        : ''
+                  }`}
+                >
+                  {slugMessage}
+                </p>
+              ) : null}
             </div>
 
             <button
@@ -357,7 +453,9 @@ function BuilderPage() {
               className="button button--ghost"
               onClick={() => {
                 resetCreationState()
-                setSlug(createRandomSlug())
+                const nextSlug = createRandomSlug()
+                resetSlugAvailability(nextSlug)
+                setSlug(nextSlug)
               }}
             >
               Random
@@ -463,6 +561,10 @@ function BuilderPage() {
 
           {!slugReady ? (
             <p className="notice notice--error">Path must be at least 3 characters.</p>
+          ) : null}
+
+          {slugReady && slugMessage && slugStatus !== 'available' && slugStatus !== 'checking' ? (
+            <p className="notice notice--error">{slugMessage}</p>
           ) : null}
 
           {invalidLinks.length > 0 ? (

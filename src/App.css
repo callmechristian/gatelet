@@ -129,6 +129,14 @@
   color: var(--muted);
 }
 
+.helper--success {
+  color: #2e6b48;
+}
+
+.helper--error {
+  color: #8e2f2f;
+}
+
 .modes {
   border: 0;
   padding: 0;

@@ -14,6 +14,7 @@ Phase 1 scaffold for Gatelet, a Cloudflare-hosted service that gates links behin
 ```bash
 npm install
 npm run dev
+npm run dev:client
 npm run build
 npm run db:migrate:local
 npm run preview
@@ -48,19 +49,23 @@ npm run lint
 
 ## Local Phase 1 Flow
 
-Use the Cloudflare runtime locally for any gate creation or unlock testing. `npm run dev` only runs the React frontend and does not execute Pages Functions.
+Use `npm run dev` for normal full-stack local development. It starts the Vite client and the Cloudflare Pages runtime together, with the app available on `http://127.0.0.1:5173`.
 
 ```bash
 npm install
 npm run db:migrate:local
-npm run preview:cf
+npm run dev
 ```
 
 That gives you:
 
-- the SPA frontend from `dist/`
-- Pages Functions under `/api/*`
+- the SPA frontend from the Vite dev server on `127.0.0.1:5173`
+- Pages Functions under `/api/*`, proxied from Vite to the local Pages runtime on `127.0.0.1:8788`
 - a persisted local D1 database backing `GATELET_DB`
+
+If you only need the frontend dev server, use `npm run dev:client`.
+
+Use `npm run preview:cf` when you want a production-like check against built assets from `dist/`.
 
 If you want to test CAPTCHA modes locally, add a `.dev.vars` file beside `wrangler.jsonc`:
 

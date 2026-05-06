@@ -4,7 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev-fullstack.mjs",
+    "dev:client": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "dev:pages": "wrangler pages dev public --port 8788",
     "build": "tsc -b && vite build",
     "db:migrate:local": "wrangler d1 migrations apply gatelet-local --local",
     "lint": "eslint .",
