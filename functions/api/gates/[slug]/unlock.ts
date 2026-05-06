@@ -123,6 +123,22 @@ export async function onRequestPost(context: {
   }
 
   const links = await getGateLinks(db, gate.id)
+
+  if (gate.passAction === 'redirect') {
+    const redirectUrl = links[0]
+
+    if (!redirectUrl) {
+      return errorResponse(500, 'redirect_unavailable', 'Redirect target unavailable.')
+    }
+
+    await logAccessEvent(db, gate.id, 'pass', context.request)
+
+    return Response.json({
+      ok: true,
+      redirectUrl,
+    })
+  }
+
   await logAccessEvent(db, gate.id, 'reveal', context.request)
 
   return Response.json({

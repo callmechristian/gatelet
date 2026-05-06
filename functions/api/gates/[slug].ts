@@ -47,6 +47,7 @@ export async function onRequestGet(context: {
     gate: {
       slug: gate.slug,
       mode: gate.mode,
+      passAction: gate.passAction,
       linkCount: gate.linkCount,
       requiresPassword: gate.mode !== 'captcha',
       requiresCaptcha,

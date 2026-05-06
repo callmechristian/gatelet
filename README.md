@@ -1,6 +1,6 @@
 # Gatelet
 
-Phase 1 scaffold for Gatelet, a Cloudflare-hosted service that gates links behind CAPTCHA, a password, or both.
+Phase 1 scaffold for Gatelet, a Cloudflare-hosted service that gates links behind CAPTCHA, a password, or both, then either reveals them or redirects immediately on success.
 
 ## Stack
 
@@ -40,6 +40,8 @@ npm run lint
 - CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
 - CAPTCHA and combined modes now render Turnstile on the public gate page when both keys are available.
+- Gates can either reveal stored links or redirect immediately after a successful pass.
+- Immediate redirect currently requires exactly one destination URL.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
 - `GATELET_CREATE_RATE_LIMIT_MAX` defaults to `5` successful creates per client.
 - `GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES` defaults to `60`.
@@ -92,5 +94,5 @@ GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=15
 - Anonymous gate creation
 - Public slug routes on the main domain
 - CAPTCHA, password, or combined gating
-- Link-only reveals
+- Link reveals or immediate redirect on pass
 - Failure redirect path for abusive or failed access attempts

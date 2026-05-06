@@ -1,4 +1,5 @@
 export type GateMode = 'captcha' | 'password' | 'captcha_password'
+export type PassAction = 'reveal' | 'redirect'
 
 type D1QueryResult<T> = {
   results: T[]
@@ -38,6 +39,7 @@ type GateRow = {
   id: string
   slug: string
   mode: GateMode
+  pass_action: PassAction
   password_hash: string | null
   status: 'active' | 'disabled'
   destination_count: number
@@ -73,6 +75,7 @@ export type GateRecord = {
   id: string
   slug: string
   mode: GateMode
+  passAction: PassAction
   passwordHash: string | null
   status: 'active' | 'disabled'
   linkCount: number
@@ -164,6 +167,14 @@ export function normalizeSlug(value: string) {
 
 export function parseGateMode(value: unknown): GateMode | null {
   if (value === 'captcha' || value === 'password' || value === 'captcha_password') {
+    return value
+  }
+
+  return null
+}
+
+export function parsePassAction(value: unknown): PassAction | null {
+  if (value === 'reveal' || value === 'redirect') {
     return value
   }
 
@@ -296,7 +307,7 @@ export async function verifyPassword(password: string, storedHash: string | null
 export async function findGateBySlug(db: GateletDatabase, slug: string) {
   const row = await db
     .prepare(
-      `SELECT id, slug, mode, password_hash, status, destination_count
+      `SELECT id, slug, mode, pass_action, password_hash, status, destination_count
        FROM gates
        WHERE slug = ?
        LIMIT 1`,
@@ -312,6 +323,7 @@ export async function findGateBySlug(db: GateletDatabase, slug: string) {
     id: row.id,
     slug: row.slug,
     mode: row.mode,
+    passAction: row.pass_action,
     passwordHash: row.password_hash,
     status: row.status,
     linkCount: row.destination_count,

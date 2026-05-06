@@ -5,6 +5,7 @@ import {
   hashPassword,
   logAccessEvent,
   parseGateMode,
+  parsePassAction,
   readJsonBody,
   rateLimitResponse,
   type GateletEnv,
@@ -15,6 +16,7 @@ import {
 type CreateGateRequest = {
   slug?: unknown
   mode?: unknown
+  passAction?: unknown
   password?: unknown
   links?: unknown
 }
@@ -60,10 +62,29 @@ export async function onRequestPost(context: {
     return errorResponse(400, 'invalid_mode', 'Mode must be CAPTCHA, password, or both.')
   }
 
+  const passAction =
+    body.passAction === undefined ? 'reveal' : parsePassAction(body.passAction)
+
+  if (!passAction) {
+    return errorResponse(
+      400,
+      'invalid_pass_action',
+      'Pass action must be reveal or redirect.',
+    )
+  }
+
   const linksResult = validateLinks(body.links)
 
   if (!linksResult.ok) {
     return errorResponse(400, 'invalid_links', linksResult.message)
+  }
+
+  if (passAction === 'redirect' && linksResult.links.length !== 1) {
+    return errorResponse(
+      400,
+      'invalid_pass_action',
+      'Immediate redirect requires exactly one link.',
+    )
   }
 
   const password = typeof body.password === 'string' ? body.password.trim() : ''
@@ -92,13 +113,14 @@ export async function onRequestPost(context: {
     const statements = [
       db
         .prepare(
-          `INSERT INTO gates (id, slug, mode, password_hash, destination_count)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO gates (id, slug, mode, pass_action, password_hash, destination_count)
+           VALUES (?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           gateId,
           slugResult.slug,
           mode,
+          passAction,
           passwordHash,
           linksResult.links.length,
         ),
@@ -132,6 +154,7 @@ export async function onRequestPost(context: {
       gate: {
         slug: slugResult.slug,
         mode,
+        passAction,
         linkCount: linksResult.links.length,
         url: `${url.origin}/${slugResult.slug}`,
       },

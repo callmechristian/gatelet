@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 type GateMode = 'captcha' | 'password' | 'captcha_password'
+type PassAction = 'reveal' | 'redirect'
 
 type ApiError = {
   ok: false
@@ -13,6 +14,7 @@ type ApiError = {
 type CreatedGate = {
   slug: string
   mode: GateMode
+  passAction: PassAction
   linkCount: number
   url: string
 }
@@ -33,6 +35,7 @@ type GateAvailabilityResponse = {
 type PublicGate = {
   slug: string
   mode: GateMode
+  passAction: PassAction
   linkCount: number
   requiresPassword: boolean
   requiresCaptcha: boolean
@@ -47,7 +50,8 @@ type GateLookupResponse = {
 
 type GateUnlockResponse = {
   ok: true
-  links: string[]
+  links?: string[]
+  redirectUrl?: string
 }
 
 type TurnstileRenderOptions = {
@@ -78,6 +82,11 @@ const protectionModes = [
   { value: 'password', label: 'Password' },
   { value: 'captcha_password', label: 'Both' },
 ] satisfies Array<{ value: GateMode; label: string }>
+
+const passActions = [
+  { value: 'reveal', label: 'Reveal links' },
+  { value: 'redirect', label: 'Redirect immediately' },
+] satisfies Array<{ value: PassAction; label: string }>
 
 function createRandomSlug() {
   const alphabet = 'abcdefghijkmnopqrstuvwxyz23456789'
@@ -125,6 +134,10 @@ function formatMode(mode: GateMode) {
     default:
       return 'CAPTCHA + password'
   }
+}
+
+function formatPassAction(passAction: PassAction) {
+  return passAction === 'redirect' ? 'Redirect' : 'Reveal'
 }
 
 function getCurrentRoute() {
@@ -221,6 +234,7 @@ function BuilderPage() {
   const [linksInput, setLinksInput] = useState('https://example.com/invite')
   const [slug, setSlug] = useState('drop')
   const [mode, setMode] = useState<GateMode>('captcha')
+  const [passAction, setPassAction] = useState<PassAction>('reveal')
   const [password, setPassword] = useState('')
   const [slugStatus, setSlugStatus] = useState<
     'idle' | 'checking' | 'available' | 'unavailable' | 'error'
@@ -248,13 +262,16 @@ function BuilderPage() {
     : `${getAppOrigin()}/your-gate`
   const gateUrl = createdGate?.url ?? draftGateUrl
   const requiresPassword = mode !== 'captcha'
+  const requiresSingleLink = passAction === 'redirect'
   const passwordReady = !requiresPassword || password.trim().length >= 4
+  const passActionReady = !requiresSingleLink || validLinks.length === 1
   const formReady =
     slugReady &&
     slugAvailable &&
     validLinks.length > 0 &&
     invalidLinks.length === 0 &&
     passwordReady &&
+    passActionReady &&
     overflowCount === 0
 
   function resetCreationState() {
@@ -345,6 +362,7 @@ function BuilderPage() {
         body: JSON.stringify({
           slug: normalizedSlug,
           mode,
+          passAction,
           password: requiresPassword ? password.trim() : undefined,
           links: validLinks,
         }),
@@ -485,6 +503,33 @@ function BuilderPage() {
             ))}
           </fieldset>
 
+          <fieldset className="modes">
+            <legend>On pass</legend>
+
+            {passActions.map((option) => (
+              <label
+                key={option.value}
+                className={`mode ${passAction === option.value ? 'mode--active' : ''}`}
+              >
+                <input
+                  type="radio"
+                  name="pass-action"
+                  value={option.value}
+                  checked={passAction === option.value}
+                  onChange={() => {
+                    resetCreationState()
+                    setPassAction(option.value)
+                  }}
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </fieldset>
+
+          {requiresSingleLink ? (
+            <p className="helper">Immediate redirect requires exactly one destination URL.</p>
+          ) : null}
+
           {requiresPassword ? (
             <div className="field">
               <label htmlFor="password">Password</label>
@@ -550,6 +595,10 @@ function BuilderPage() {
               <dd>{formatMode(mode)}</dd>
             </div>
             <div>
+              <dt>On pass</dt>
+              <dd>{formatPassAction(passAction)}</dd>
+            </div>
+            <div>
               <dt>Links</dt>
               <dd>{visibleLinks.length}</dd>
             </div>
@@ -573,6 +622,10 @@ function BuilderPage() {
 
           {!passwordReady ? (
             <p className="notice notice--error">Password required for this mode.</p>
+          ) : null}
+
+          {!passActionReady ? (
+            <p className="notice notice--error">Immediate redirect requires exactly one link.</p>
           ) : null}
 
           {overflowCount > 0 ? (
@@ -627,6 +680,7 @@ function GateRouteShell({ slug }: { slug: string }) {
   const turnstileWidgetIdRef = useRef<string | null>(null)
   const requiresPassword = gate?.requiresPassword ?? false
   const requiresCaptcha = gate?.requiresCaptcha ?? false
+  const redirectsOnPass = gate?.passAction === 'redirect'
   const turnstileSiteKey = gate?.captchaSiteKey?.trim() ?? ''
   const helperMessage = !requiresCaptcha
     ? ''
@@ -850,7 +904,13 @@ function GateRouteShell({ slug }: { slug: string }) {
         return
       }
 
-      setLinks(payload.links)
+      if (payload.redirectUrl) {
+        setUnlockState('success')
+        window.location.assign(payload.redirectUrl)
+        return
+      }
+
+      setLinks(payload.links ?? [])
       setUnlockState('success')
     } catch {
       setUnlockState('idle')
@@ -915,6 +975,10 @@ function GateRouteShell({ slug }: { slug: string }) {
                 <dd>{formatMode(gate.mode)}</dd>
               </div>
               <div>
+                <dt>On pass</dt>
+                <dd>{formatPassAction(gate.passAction)}</dd>
+              </div>
+              <div>
                 <dt>Links</dt>
                 <dd>{gate.linkCount}</dd>
               </div>
@@ -952,6 +1016,12 @@ function GateRouteShell({ slug }: { slug: string }) {
 
             {message ? <p className="notice notice--error">{message}</p> : null}
 
+            <p className="helper">
+              {redirectsOnPass
+                ? 'Successful pass redirects immediately to the stored destination.'
+                : 'Successful pass reveals the stored links below.'}
+            </p>
+
             <div className="actions">
               <button
                 type="button"
@@ -962,8 +1032,12 @@ function GateRouteShell({ slug }: { slug: string }) {
                 {unlockState === 'submitting'
                   ? 'Unlocking…'
                   : unlockState === 'success'
-                    ? 'Unlocked'
-                    : 'Unlock'}
+                    ? redirectsOnPass
+                      ? 'Continuing…'
+                      : 'Unlocked'
+                    : redirectsOnPass
+                      ? 'Unlock and continue'
+                      : 'Unlock'}
               </button>
             </div>
 
