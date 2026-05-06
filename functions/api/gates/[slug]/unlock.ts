@@ -55,6 +55,7 @@ export async function onRequestPost(context: {
     db,
     gate.id,
     context.request,
+    context.env,
   )
 
   if (failedUnlockRateLimit.limited) {

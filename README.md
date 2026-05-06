@@ -39,7 +39,12 @@ npm run lint
 - CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
 - CAPTCHA and combined modes now render Turnstile on the public gate page when both keys are available.
-- Basic abuse controls are enabled in D1: gate creation is limited to 5 successful creates per client per hour, and failed unlocks are limited to 8 attempts per gate per client per 15 minutes.
+- Basic abuse controls are enabled in D1 with env-configurable defaults.
+- `GATELET_CREATE_RATE_LIMIT_MAX` defaults to `5` successful creates per client.
+- `GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES` defaults to `60`.
+- `GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX` defaults to `8` failed attempts per gate per client.
+- `GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES` defaults to `15`.
+- Set either `*_MAX` value to `0` to disable that limit.
 
 ## Local Phase 1 Flow
 
@@ -67,6 +72,15 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 Those are Cloudflare's documented test keys for localhost and local Pages development.
 
 You can also add `FAILURE_REDIRECT_URL` to `.dev.vars` to send failed unlock attempts to an external ad page instead of the built-in fallback route.
+
+Optional abuse-control overrides in `.dev.vars`:
+
+```dotenv
+GATELET_CREATE_RATE_LIMIT_MAX=5
+GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES=60
+GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX=8
+GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=15
+```
 
 ## Phase 1 Focus
 

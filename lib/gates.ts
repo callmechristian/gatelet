@@ -19,6 +19,10 @@ export type GateletDatabase = {
 export type GateletEnv = {
   GATELET_DB?: GateletDatabase
   FAILURE_REDIRECT_URL?: string
+  GATELET_CREATE_RATE_LIMIT_MAX?: string
+  GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES?: string
+  GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
+  GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES?: string
   TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string
 }
@@ -58,6 +62,13 @@ type RateLimitResult = {
   retryAfterSeconds: number
 }
 
+type RateLimitSettings = {
+  createMax: number
+  createWindowMinutes: number
+  failedUnlockMax: number
+  failedUnlockWindowMinutes: number
+}
+
 export type GateRecord = {
   id: string
   slug: string
@@ -71,10 +82,10 @@ const encoder = new TextEncoder()
 const PASSWORD_ITERATIONS = 120000
 const PASSWORD_KEY_LENGTH = 256
 const PASSWORD_SALT_BYTES = 16
-const CREATE_RATE_LIMIT_MAX = 5
-const CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
-const FAILED_UNLOCK_RATE_LIMIT_MAX = 8
-const FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
+const DEFAULT_CREATE_RATE_LIMIT_MAX = 5
+const DEFAULT_CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
+const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX = 8
+const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
 
 export const MAX_LINKS = 5
 export const MIN_PASSWORD_LENGTH = 4
@@ -372,13 +383,23 @@ export async function verifyTurnstile(
 export async function checkCreateRateLimit(
   db: GateletDatabase,
   request: Request,
+  env: GateletEnv,
 ): Promise<RateLimitResult> {
+  const settings = getRateLimitSettings(env)
+
+  if (settings.createMax === 0) {
+    return {
+      limited: false,
+      retryAfterSeconds: settings.createWindowMinutes * 60,
+    }
+  }
+
   const fingerprintHash = await getRequestFingerprintHash(request)
 
   if (!fingerprintHash) {
     return {
       limited: false,
-      retryAfterSeconds: CREATE_RATE_LIMIT_WINDOW_MINUTES * 60,
+      retryAfterSeconds: settings.createWindowMinutes * 60,
     }
   }
 
@@ -386,12 +407,12 @@ export async function checkCreateRateLimit(
     db,
     'create',
     fingerprintHash,
-    CREATE_RATE_LIMIT_WINDOW_MINUTES,
+    settings.createWindowMinutes,
   )
 
   return {
-    limited: count >= CREATE_RATE_LIMIT_MAX,
-    retryAfterSeconds: CREATE_RATE_LIMIT_WINDOW_MINUTES * 60,
+    limited: count >= settings.createMax,
+    retryAfterSeconds: settings.createWindowMinutes * 60,
   }
 }
 
@@ -399,13 +420,23 @@ export async function checkFailedUnlockRateLimit(
   db: GateletDatabase,
   gateId: string,
   request: Request,
+  env: GateletEnv,
 ): Promise<RateLimitResult> {
+  const settings = getRateLimitSettings(env)
+
+  if (settings.failedUnlockMax === 0) {
+    return {
+      limited: false,
+      retryAfterSeconds: settings.failedUnlockWindowMinutes * 60,
+    }
+  }
+
   const fingerprintHash = await getRequestFingerprintHash(request)
 
   if (!fingerprintHash) {
     return {
       limited: false,
-      retryAfterSeconds: FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES * 60,
+      retryAfterSeconds: settings.failedUnlockWindowMinutes * 60,
     }
   }
 
@@ -413,13 +444,13 @@ export async function checkFailedUnlockRateLimit(
     db,
     'fail',
     fingerprintHash,
-    FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
+    settings.failedUnlockWindowMinutes,
     gateId,
   )
 
   return {
-    limited: count >= FAILED_UNLOCK_RATE_LIMIT_MAX,
-    retryAfterSeconds: FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES * 60,
+    limited: count >= settings.failedUnlockMax,
+    retryAfterSeconds: settings.failedUnlockWindowMinutes * 60,
   }
 }
 
@@ -485,6 +516,49 @@ async function getRequestFingerprintHash(request: Request) {
   }
 
   return digestHex(`ua:${userAgent}|lang:${acceptLanguage}`)
+}
+
+function getRateLimitSettings(env: GateletEnv): RateLimitSettings {
+  return {
+    createMax: parseRateLimitInteger(
+      env.GATELET_CREATE_RATE_LIMIT_MAX,
+      DEFAULT_CREATE_RATE_LIMIT_MAX,
+      0,
+    ),
+    createWindowMinutes: parseRateLimitInteger(
+      env.GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES,
+      DEFAULT_CREATE_RATE_LIMIT_WINDOW_MINUTES,
+      1,
+    ),
+    failedUnlockMax: parseRateLimitInteger(
+      env.GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX,
+      DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX,
+      0,
+    ),
+    failedUnlockWindowMinutes: parseRateLimitInteger(
+      env.GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
+      DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
+      1,
+    ),
+  }
+}
+
+function parseRateLimitInteger(
+  value: string | undefined,
+  fallback: number,
+  minimum: number,
+) {
+  if (!value) {
+    return fallback
+  }
+
+  const parsed = Number(value.trim())
+
+  if (!Number.isInteger(parsed) || parsed < minimum) {
+    return fallback
+  }
+
+  return parsed
 }
 
 async function countRecentEventsByFingerprint(

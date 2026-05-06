@@ -33,7 +33,7 @@ export async function onRequestPost(context: {
     )
   }
 
-  const createRateLimit = await checkCreateRateLimit(db, context.request)
+  const createRateLimit = await checkCreateRateLimit(db, context.request, context.env)
 
   if (createRateLimit.limited) {
     return rateLimitResponse(
