@@ -37,6 +37,10 @@ export async function onRequestGet(context: {
   }
 
   const requiresCaptcha = gate.mode !== 'password'
+  const turnstileSiteKey = context.env.TURNSTILE_SITE_KEY?.trim() ?? ''
+  const captchaConfigured = requiresCaptcha
+    ? Boolean(context.env.TURNSTILE_SECRET_KEY?.trim() && turnstileSiteKey)
+    : false
 
   return Response.json({
     ok: true,
@@ -46,9 +50,8 @@ export async function onRequestGet(context: {
       linkCount: gate.linkCount,
       requiresPassword: gate.mode !== 'captcha',
       requiresCaptcha,
-      captchaConfigured: requiresCaptcha
-        ? Boolean(context.env.TURNSTILE_SECRET_KEY?.trim())
-        : false,
+      captchaConfigured,
+      captchaSiteKey: captchaConfigured ? turnstileSiteKey : null,
     },
   })
 }

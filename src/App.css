@@ -333,6 +333,17 @@
   text-align: center;
 }
 
+.turnstile-shell {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  padding: 1rem;
+}
+
+.turnstile-container {
+  min-height: 66px;
+}
+
 @media (max-width: 900px) {
   .layout,
   .summary-grid {

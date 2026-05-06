@@ -36,8 +36,9 @@ npm run lint
 - Local Pages development is prewired to a persisted local D1 database named `gatelet-local`.
 - Replace the synthetic D1 `database_id` in `wrangler.jsonc` with a real D1 database before deploying.
 - Failed challenge attempts redirect to `FAILURE_REDIRECT_URL` when configured, otherwise they fall back to `/denied`.
+- CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
-- CAPTCHA modes also require a `TURNSTILE_SECRET_KEY` secret before unlock is available.
+- CAPTCHA and combined modes now render Turnstile on the public gate page when both keys are available.
 
 ## Local Phase 1 Flow
 
@@ -55,7 +56,14 @@ That gives you:
 - Pages Functions under `/api/*`
 - a persisted local D1 database backing `GATELET_DB`
 
-If you want to test CAPTCHA modes locally later, add `TURNSTILE_SECRET_KEY` to a `.dev.vars` file beside `wrangler.jsonc`.
+If you want to test CAPTCHA modes locally, add a `.dev.vars` file beside `wrangler.jsonc`:
+
+```dotenv
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+```
+
+Those are Cloudflare's documented test keys for localhost and local Pages development.
 
 You can also add `FAILURE_REDIRECT_URL` to `.dev.vars` to send failed unlock attempts to an external ad page instead of the built-in fallback route.
 

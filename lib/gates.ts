@@ -19,6 +19,7 @@ export type GateletDatabase = {
 export type GateletEnv = {
   GATELET_DB?: GateletDatabase
   FAILURE_REDIRECT_URL?: string
+  TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string
 }
 

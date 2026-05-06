@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 
 type GateMode = 'captcha' | 'password' | 'captcha_password'
@@ -29,6 +29,7 @@ type PublicGate = {
   requiresPassword: boolean
   requiresCaptcha: boolean
   captchaConfigured: boolean
+  captchaSiteKey: string | null
 }
 
 type GateLookupResponse = {
@@ -39,6 +40,27 @@ type GateLookupResponse = {
 type GateUnlockResponse = {
   ok: true
   links: string[]
+}
+
+type TurnstileRenderOptions = {
+  sitekey: string
+  theme?: 'auto' | 'light' | 'dark'
+  callback?: (token: string) => void
+  'expired-callback'?: () => void
+  'error-callback'?: () => void
+}
+
+type TurnstileApi = {
+  render(target: HTMLElement | string, options: TurnstileRenderOptions): string
+  reset(widgetId?: string): void
+  remove(widgetId?: string): void
+}
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi
+    __gateletTurnstileLoader?: Promise<TurnstileApi>
+  }
 }
 
 const MAX_LINKS = 5
@@ -126,6 +148,57 @@ function redirectToFailurePage(payload: ApiError | null) {
 
   window.location.assign(redirectUrl)
   return true
+}
+
+function loadTurnstileApi() {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Turnstile only loads in the browser.'))
+  }
+
+  if (window.turnstile) {
+    return Promise.resolve(window.turnstile)
+  }
+
+  if (window.__gateletTurnstileLoader) {
+    return window.__gateletTurnstileLoader
+  }
+
+  window.__gateletTurnstileLoader = new Promise<TurnstileApi>((resolve, reject) => {
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"]',
+    )
+
+    const handleLoad = () => {
+      if (window.turnstile) {
+        resolve(window.turnstile)
+        return
+      }
+
+      reject(new Error('Turnstile API unavailable.'))
+    }
+
+    const handleError = () => {
+      reject(new Error('Turnstile failed to load.'))
+    }
+
+    if (existingScript) {
+      existingScript.addEventListener('load', handleLoad, { once: true })
+      existingScript.addEventListener('error', handleError, { once: true })
+      return
+    }
+
+    const script = document.createElement('script')
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+    script.defer = true
+    script.addEventListener('load', handleLoad, { once: true })
+    script.addEventListener('error', handleError, { once: true })
+    document.head.appendChild(script)
+  }).catch((error: unknown) => {
+    window.__gateletTurnstileLoader = undefined
+    throw error
+  })
+
+  return window.__gateletTurnstileLoader
 }
 
 function BuilderPage() {
@@ -446,6 +519,33 @@ function GateRouteShell({ slug }: { slug: string }) {
   const [password, setPassword] = useState('')
   const [links, setLinks] = useState<string[]>([])
   const [message, setMessage] = useState('')
+  const [captchaToken, setCaptchaToken] = useState('')
+  const [captchaState, setCaptchaState] = useState<'idle' | 'ready' | 'error'>('idle')
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null)
+  const turnstileWidgetIdRef = useRef<string | null>(null)
+  const requiresPassword = gate?.requiresPassword ?? false
+  const requiresCaptcha = gate?.requiresCaptcha ?? false
+  const turnstileSiteKey = gate?.captchaSiteKey?.trim() ?? ''
+  const helperMessage = !requiresCaptcha
+    ? ''
+    : !gate?.captchaConfigured || !turnstileSiteKey
+      ? 'CAPTCHA mode needs Turnstile configuration before unlock is available.'
+      : captchaState === 'error'
+          ? 'CAPTCHA could not load. Refresh and try again.'
+          : captchaState === 'ready'
+            ? 'CAPTCHA complete.'
+            : 'Complete the CAPTCHA to unlock.'
+
+  function resetCaptchaWidget() {
+    const widgetId = turnstileWidgetIdRef.current
+
+    if (widgetId && window.turnstile) {
+      window.turnstile.reset(widgetId)
+    }
+
+    setCaptchaToken('')
+    setCaptchaState('idle')
+  }
 
   useEffect(() => {
     let active = true
@@ -462,6 +562,8 @@ function GateRouteShell({ slug }: { slug: string }) {
       setGate(null)
       setLinks([])
       setPassword('')
+      setCaptchaToken('')
+      setCaptchaState('idle')
       setMessage('')
 
       try {
@@ -513,16 +615,94 @@ function GateRouteShell({ slug }: { slug: string }) {
     }
   }, [displaySlug])
 
-  const requiresPassword = gate?.requiresPassword ?? false
-  const requiresCaptcha = gate?.requiresCaptcha ?? false
-  const helperMessage = requiresCaptcha
-    ? gate?.captchaConfigured
-      ? 'CAPTCHA verification UI is the next step. Password-only gates work now.'
-      : 'CAPTCHA mode needs Turnstile configuration before unlock is available.'
-    : ''
+  useEffect(() => {
+    const container = turnstileContainerRef.current
+
+    if (!requiresCaptcha) {
+      turnstileWidgetIdRef.current = null
+      return
+    }
+
+    if (!gate?.captchaConfigured || !turnstileSiteKey || !container) {
+      turnstileWidgetIdRef.current = null
+      return
+    }
+
+    let cancelled = false
+
+    container.innerHTML = ''
+
+    void loadTurnstileApi()
+      .then((turnstile) => {
+        if (cancelled || !turnstileContainerRef.current) {
+          return
+        }
+
+        const widgetId = turnstile.render(turnstileContainerRef.current, {
+          sitekey: turnstileSiteKey,
+          theme: 'light',
+          callback: (token) => {
+            if (cancelled) {
+              return
+            }
+
+            setCaptchaToken(token)
+            setCaptchaState('ready')
+            setMessage('')
+          },
+          'expired-callback': () => {
+            if (cancelled) {
+              return
+            }
+
+            setCaptchaToken('')
+            setCaptchaState('idle')
+          },
+          'error-callback': () => {
+            if (cancelled) {
+              return
+            }
+
+            setCaptchaToken('')
+            setCaptchaState('error')
+          },
+        })
+
+        turnstileWidgetIdRef.current = widgetId
+      })
+      .catch(() => {
+        if (cancelled) {
+          return
+        }
+
+        setCaptchaToken('')
+        setCaptchaState('error')
+      })
+
+    return () => {
+      cancelled = true
+
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.remove(turnstileWidgetIdRef.current)
+      }
+
+      turnstileWidgetIdRef.current = null
+      container.innerHTML = ''
+    }
+  }, [gate?.captchaConfigured, requiresCaptcha, turnstileSiteKey])
 
   async function handleUnlock() {
-    if (!gate || unlockState === 'submitting' || requiresCaptcha) {
+    if (!gate || unlockState === 'submitting') {
+      return
+    }
+
+    if (requiresCaptcha && (!gate.captchaConfigured || !turnstileSiteKey)) {
+      setMessage('CAPTCHA mode is not configured for this gate.')
+      return
+    }
+
+    if (requiresCaptcha && captchaToken.trim().length === 0) {
+      setMessage('Complete CAPTCHA first.')
       return
     }
 
@@ -544,6 +724,7 @@ function GateRouteShell({ slug }: { slug: string }) {
             accept: 'application/json',
           },
           body: JSON.stringify({
+            captchaToken: requiresCaptcha ? captchaToken.trim() : undefined,
             password: requiresPassword ? password.trim() : undefined,
           }),
         },
@@ -558,6 +739,11 @@ function GateRouteShell({ slug }: { slug: string }) {
 
         setUnlockState('idle')
         setLinks([])
+
+        if (requiresCaptcha) {
+          resetCaptchaWidget()
+        }
+
         setMessage(getApiErrorMessage(payload as ApiError | null, 'Unlock failed.'))
         return
       }
@@ -567,6 +753,11 @@ function GateRouteShell({ slug }: { slug: string }) {
     } catch {
       setUnlockState('idle')
       setLinks([])
+
+      if (requiresCaptcha) {
+        resetCaptchaWidget()
+      }
+
       setMessage('Unlock failed. If you are running locally, use npm run preview:cf.')
     }
   }
@@ -575,7 +766,7 @@ function GateRouteShell({ slug }: { slug: string }) {
     gateState === 'ready' &&
     unlockState !== 'submitting' &&
     unlockState !== 'success' &&
-    !requiresCaptcha &&
+    (!requiresCaptcha || Boolean(gate?.captchaConfigured && captchaToken.trim())) &&
     (!requiresPassword || password.trim().length > 0)
 
   return (
@@ -644,7 +835,18 @@ function GateRouteShell({ slug }: { slug: string }) {
               </div>
             ) : null}
 
-            {requiresCaptcha ? <div className="placeholder">{helperMessage}</div> : null}
+            {requiresCaptcha ? (
+              gate?.captchaConfigured && turnstileSiteKey ? (
+                <div className="turnstile-shell stack">
+                  <div ref={turnstileContainerRef} className="turnstile-container" />
+                  <p className={`notice ${captchaState === 'error' ? 'notice--error' : ''}`}>
+                    {helperMessage}
+                  </p>
+                </div>
+              ) : (
+                <div className="placeholder">{helperMessage}</div>
+              )
+            ) : null}
 
             {message ? <p className="notice notice--error">{message}</p> : null}
 
