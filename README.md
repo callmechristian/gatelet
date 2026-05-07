@@ -98,6 +98,14 @@ If you are rerunning the local smoke flow repeatedly, temporarily set `GATELET_C
 
 The fastest production-like lane in this repo is built assets plus Pages Functions via `npm run preview:cf`. The same smoke runner can also hit a Cloudflare Pages preview deployment later by changing the base URL.
 
+Fastest single-command local smoke run:
+
+```bash
+npm run smoke:prodlike:local
+```
+
+That command applies local migrations, clears old smoke-only D1 rows, starts the built Pages preview, runs the smoke suite against `http://127.0.0.1:8788`, and shuts the preview server back down.
+
 Automated smoke run against local built preview:
 
 ```bash

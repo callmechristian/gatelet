@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "preview:cf": "npm run build && wrangler pages dev dist",
+    "smoke:prodlike:local": "node scripts/smoke-prodlike-local.mjs",
     "smoke:prodlike:reset-local": "node scripts/smoke-reset-local.mjs",
     "smoke:prodlike": "node scripts/smoke-production-like.mjs",
     "deploy:cf": "npm run build && wrangler pages deploy",
