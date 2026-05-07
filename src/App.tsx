@@ -148,6 +148,28 @@ function getCurrentRoute() {
   return window.location.pathname.replace(/^\/+|\/+$/g, '')
 }
 
+// ── Donation / legal constants ────────────────────────────────────────────────
+// Replace DONATE_URL with the real donation page once configured.
+const DONATE_URL = '#donate'
+
+function SiteFooter() {
+  return (
+    <footer className="site-footer">
+      <span>
+        <a href={DONATE_URL} target="_blank" rel="noopener noreferrer" className="footer-donate">
+          Support Gatelet
+        </a>
+      </span>
+      <span className="footer-sep" aria-hidden="true">·</span>
+      <a href="/privacy">Privacy</a>
+      <span className="footer-sep" aria-hidden="true">·</span>
+      <a href="/terms">Terms</a>
+      <span className="footer-sep" aria-hidden="true">·</span>
+      <a href="/abuse">Report abuse</a>
+    </footer>
+  )
+}
+
 function getAppOrigin() {
   if (typeof window === 'undefined') {
     return 'https://www.gatelet.com'
@@ -658,6 +680,8 @@ function BuilderPage() {
           </div>
         </aside>
       </main>
+
+      <SiteFooter />
     </div>
   )
 }
@@ -1055,6 +1079,8 @@ function GateRouteShell({ slug }: { slug: string }) {
           </>
         ) : null}
       </main>
+
+      <SiteFooter />
     </div>
   )
 }
@@ -1092,7 +1118,182 @@ function FailurePage() {
           </a>
         </div>
       </main>
+
+      <SiteFooter />
     </div>
+  )
+}
+
+function LegalPage({
+  title,
+  children,
+}: {
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="screen screen--narrow">
+      <header className="bar">
+        <a className="brand" href="/">
+          Gatelet
+        </a>
+        <nav className="nav">
+          <a href="/">Home</a>
+        </nav>
+      </header>
+
+      <main className="card legal-card stack">
+        <h1>{title}</h1>
+        {children}
+      </main>
+
+      <SiteFooter />
+    </div>
+  )
+}
+
+function PrivacyPage() {
+  return (
+    <LegalPage title="Privacy Policy">
+      <p className="legal-date">Effective: May 2026</p>
+
+      <p>
+        Gatelet is a free link-gating tool. We collect the minimum data needed to operate the
+        service.
+      </p>
+
+      <h2>What we collect</h2>
+      <ul>
+        <li>
+          <strong>Access logs.</strong> When a gate is created or accessed we store the gate slug,
+          the event type (create, pass, fail, reveal), and a one-way hash of the visitor IP address.
+          We do <em>not</em> store the raw IP.
+        </li>
+        <li>
+          <strong>Gate content.</strong> The destination URLs you submit are stored in our database
+          so they can be revealed to visitors who pass the challenge.
+        </li>
+      </ul>
+
+      <h2>What we do not collect</h2>
+      <ul>
+        <li>Accounts, names, or email addresses — Gatelet requires no registration.</li>
+        <li>Cookies or persistent tracking identifiers.</li>
+        <li>Payment information.</li>
+      </ul>
+
+      <h2>Third-party services</h2>
+      <ul>
+        <li>
+          <strong>Cloudflare Turnstile.</strong> Gates that use CAPTCHA protection load Turnstile
+          from Cloudflare. Their{' '}
+          <a
+            href="https://www.cloudflare.com/privacypolicy/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            privacy policy
+          </a>{' '}
+          applies.
+        </li>
+      </ul>
+
+      <h2>Data retention</h2>
+      <p>
+        Access log entries are kept for operational and abuse-detection purposes. Gate data has no
+        automatic expiry in this release.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        Questions or deletion requests: see the{' '}
+        <a href="/abuse">abuse and contact page</a>.
+      </p>
+    </LegalPage>
+  )
+}
+
+function TermsPage() {
+  return (
+    <LegalPage title="Terms of Service">
+      <p className="legal-date">Effective: May 2026</p>
+
+      <p>
+        By using Gatelet you agree to these terms. If you do not agree, do not use the service.
+      </p>
+
+      <h2>Use of the service</h2>
+      <ul>
+        <li>You may use Gatelet to gate links behind a CAPTCHA or password challenge.</li>
+        <li>
+          You must not use Gatelet to distribute malware, illegal content, spam, or anything that
+          violates applicable law.
+        </li>
+        <li>
+          You must not attempt to circumvent rate limits, abuse detection, or any other protective
+          mechanism.
+        </li>
+        <li>Gates are public by slug — do not gate content that must stay confidential.</li>
+      </ul>
+
+      <h2>No warranties</h2>
+      <p>
+        Gatelet is provided <strong>as-is</strong>, without warranty of any kind. We make no
+        guarantees of uptime, data retention, or fitness for a particular purpose.
+      </p>
+
+      <h2>Limitation of liability</h2>
+      <p>
+        To the maximum extent permitted by law, Gatelet and its operators are not liable for any
+        indirect, incidental, or consequential damages arising from your use of the service.
+      </p>
+
+      <h2>Changes</h2>
+      <p>
+        We may update these terms at any time. Continued use of the service after changes are
+        posted constitutes acceptance.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        Questions: see the <a href="/abuse">abuse and contact page</a>.
+      </p>
+    </LegalPage>
+  )
+}
+
+function AbusePage() {
+  return (
+    <LegalPage title="Report Abuse">
+      <p className="legal-date">Last updated: May 2026</p>
+
+      <p>
+        If you have found a Gatelet gate that distributes harmful content, violates our terms, or
+        links to illegal material, please report it.
+      </p>
+
+      <h2>How to report</h2>
+      <p>
+        Send an email to{' '}
+        <a href="mailto:abuse@gatelet.com">abuse@gatelet.com</a> with the following information:
+      </p>
+      <ul>
+        <li>The full gate URL (e.g. https://gatelet.com/your-slug)</li>
+        <li>A brief description of why the gate violates our terms</li>
+        <li>Any supporting evidence (screenshot, archived link, etc.)</li>
+      </ul>
+
+      <p>
+        We aim to review reports within 48 hours and will take down gates that clearly violate our
+        terms.
+      </p>
+
+      <h2>General contact</h2>
+      <p>
+        For questions unrelated to abuse, you can also reach us at{' '}
+        <a href="mailto:hello@gatelet.com">hello@gatelet.com</a>.
+      </p>
+    </LegalPage>
   )
 }
 
@@ -1101,6 +1302,18 @@ function App() {
 
   if (currentRoute === 'denied') {
     return <FailurePage />
+  }
+
+  if (currentRoute === 'privacy') {
+    return <PrivacyPage />
+  }
+
+  if (currentRoute === 'terms') {
+    return <TermsPage />
+  }
+
+  if (currentRoute === 'abuse') {
+    return <AbusePage />
   }
 
   if (currentRoute) {
