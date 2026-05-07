@@ -56,6 +56,16 @@ type GateUnlockResponse = {
   redirectUrl?: string
 }
 
+type SupportConfig = {
+  monthlyUrl: string | null
+  oneTimeUrl: string | null
+}
+
+type SupportConfigResponse = {
+  ok: true
+  support: SupportConfig
+}
+
 type TurnstileRenderOptions = {
   sitekey: string
   theme?: 'auto' | 'light' | 'dark'
@@ -121,13 +131,6 @@ function normalizeSlug(value: string) {
     .replace(/^-|-$/g, '')
 }
 
-function parseLinks(value: string) {
-  return value
-    .split(/\r?\n/)
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-}
-
 function isHttpUrl(value: string) {
   try {
     const url = new URL(value)
@@ -164,6 +167,10 @@ function formatRetentionDays(retentionDays: number | null | 'permanent') {
   return `${retentionDays} days`
 }
 
+function getFilledLinks(values: string[]) {
+  return values.map((entry) => entry.trim()).filter(Boolean)
+}
+
 function getCurrentRoute() {
   if (typeof window === 'undefined') {
     return ''
@@ -172,9 +179,17 @@ function getCurrentRoute() {
   return window.location.pathname.replace(/^\/+|\/+$/g, '')
 }
 
+function getSupportReturnState() {
+  if (typeof window === 'undefined') {
+    return false
+  }
+
+  return new URLSearchParams(window.location.search).get('thanks') === '1'
+}
+
 // ── Donation / legal constants ────────────────────────────────────────────────
-// Replace DONATE_URL with the real donation page once configured.
-const DONATE_URL = '#donate'
+const SUPPORT_PAGE_PATH = '/support'
+const SUPPORT_EMAIL_URL = 'mailto:hello@gatelet.com?subject=Support%20Gatelet'
 const HOME_PAGE_CTA_LABELS = [
   'Gate your own link ->',
   'Start your own gate ->',
@@ -183,10 +198,10 @@ const HOME_PAGE_CTA_LABELS = [
 ] as const
 
 const SUPPORT_GATELET_CTA_LABELS = [
-  'Consider supporting Gatelet ->',
-  'Help keep Gatelet running ->',
-  'Back permanent paths ->',
-  'Support long-lived gates ->',
+  'Back bot blockers ->',
+  'Support anti-bot gates ->',
+  'Help block scrapers ->',
+  'Keep AI out ->',
 ] as const
 
 function pickCtaLabel(labels: readonly string[]) {
@@ -218,7 +233,7 @@ function SiteFooter() {
   return (
     <footer className="site-footer">
       <span>
-        <a href={DONATE_URL} target="_blank" rel="noopener noreferrer" className="footer-donate">
+        <a href={SUPPORT_PAGE_PATH} className="footer-donate">
           Support Gatelet
         </a>
       </span>
@@ -316,7 +331,7 @@ function loadTurnstileApi() {
 
 function BuilderPage() {
   const supportGateletCtaLabel = useSupportGateletCtaLabel()
-  const [linksInput, setLinksInput] = useState('https://example.com/invite')
+  const [linkInputs, setLinkInputs] = useState(['https://example.com/invite'])
   const [slug, setSlug] = useState('drop')
   const [mode, setMode] = useState<GateMode>('captcha')
   const [passAction, setPassAction] = useState<PassAction>('reveal')
@@ -335,11 +350,10 @@ function BuilderPage() {
     'idle',
   )
 
-  const parsedLinks = parseLinks(linksInput)
-  const validLinks = parsedLinks.filter(isHttpUrl)
-  const invalidLinks = parsedLinks.filter((entry) => !isHttpUrl(entry))
+  const enteredLinks = getFilledLinks(linkInputs)
+  const validLinks = enteredLinks.filter(isHttpUrl)
+  const invalidLinks = enteredLinks.filter((entry) => !isHttpUrl(entry))
   const visibleLinks = validLinks.slice(0, MAX_LINKS)
-  const overflowCount = Math.max(validLinks.length - MAX_LINKS, 0)
   const normalizedSlug = normalizeSlug(slug)
   const slugReady = normalizedSlug.length >= 3
   const slugAvailable = slugStatus === 'available'
@@ -349,8 +363,10 @@ function BuilderPage() {
   const gateUrl = createdGate?.url ?? draftGateUrl
   const requiresPassword = mode !== 'captcha'
   const requiresSingleLink = passAction === 'redirect'
+  const redirectDisabled = enteredLinks.length > 1
+  const canAddMoreLinks = linkInputs.length < MAX_LINKS
   const passwordReady = !requiresPassword || password.trim().length >= 4
-  const passActionReady = !requiresSingleLink || validLinks.length === 1
+  const passActionReady = !requiresSingleLink || enteredLinks.length === 1
   const isPermanentPath = retentionDays === 'permanent'
   const formReady =
     slugReady &&
@@ -358,8 +374,7 @@ function BuilderPage() {
     validLinks.length > 0 &&
     invalidLinks.length === 0 &&
     passwordReady &&
-    passActionReady &&
-    overflowCount === 0
+    passActionReady
 
   function resetCreationState() {
     setCreateState('idle')
@@ -379,6 +394,39 @@ function BuilderPage() {
 
     setSlugStatus('idle')
     setSlugMessage('')
+  }
+
+  function updateLinkInputs(nextLinkInputs: string[]) {
+    resetCreationState()
+
+    if (passAction === 'redirect' && getFilledLinks(nextLinkInputs).length > 1) {
+      setPassAction('reveal')
+    }
+
+    setLinkInputs(nextLinkInputs)
+  }
+
+  function handleLinkInputChange(index: number, value: string) {
+    updateLinkInputs(
+      linkInputs.map((entry, entryIndex) => (entryIndex === index ? value : entry)),
+    )
+  }
+
+  function handleAddLinkInput() {
+    if (!canAddMoreLinks) {
+      return
+    }
+
+    updateLinkInputs([...linkInputs, ''])
+  }
+
+  function handleRemoveLinkInput(index: number) {
+    if (linkInputs.length === 1) {
+      updateLinkInputs([''])
+      return
+    }
+
+    updateLinkInputs(linkInputs.filter((_, entryIndex) => entryIndex !== index))
   }
 
   useEffect(() => {
@@ -517,33 +565,60 @@ function BuilderPage() {
       <main className="layout">
         <section className="card card--builder stack">
           <div className="builder-intro stack">
-            <p className="caption">Anonymous checkpoint builder</p>
-            <h1>Put a gate in front of any link.</h1>
+            <p className="caption">Bot-blocking gate builder</p>
+            <h1>Put friction in front of bots.</h1>
             <p className="lede">
-              Gatelet turns a plain URL into a public route with friction by design. Add a
-              password, add CAPTCHA, or both, then decide whether a pass reveals or redirects.
+              Gatelet puts CAPTCHA, a password, or both in front of a public link so bots,
+              scrapers, and lazy AI crawlers hit the gate first.
             </p>
 
             <div className="builder-marks">
               <span className="chip chip--active">No account</span>
-              <span className="chip chip--active">Fast route</span>
+              <span className="chip chip--active">Anti-bot</span>
               <span className="chip chip--active">Pass or fail</span>
             </div>
           </div>
 
           <div className="field">
-            <label htmlFor="links">Links</label>
-            <textarea
-              id="links"
-              rows={6}
-              value={linksInput}
-              onChange={(event) => {
-                resetCreationState()
-                setLinksInput(event.target.value)
-              }}
-              placeholder="One URL per line"
-            />
-            <p className="helper">Up to {MAX_LINKS} links in the builder.</p>
+            <label htmlFor="link-0">Links</label>
+
+            <div className="link-input-list">
+              {linkInputs.map((linkInput, index) => (
+                <div key={`link-input-${index}`} className="link-input-row">
+                  <div className="field field--grow">
+                    <input
+                      id={`link-${index}`}
+                      type="url"
+                      value={linkInput}
+                      onChange={(event) => handleLinkInputChange(index, event.target.value)}
+                      placeholder={`https://example.com/destination-${index + 1}`}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    className="button button--ghost"
+                    onClick={() => handleRemoveLinkInput(index)}
+                    disabled={linkInputs.length === 1}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="actions">
+              <button
+                type="button"
+                className="button button--ghost"
+                onClick={() => handleAddLinkInput()}
+                disabled={!canAddMoreLinks}
+              >
+                Add link
+              </button>
+            </div>
+
+            <p className="helper">Up to {MAX_LINKS} destinations.</p>
           </div>
 
           <div className="row">
@@ -616,24 +691,39 @@ function BuilderPage() {
             <legend>On pass</legend>
 
             {passActions.map((option) => (
+              (() => {
+                const optionDisabled = option.value === 'redirect' && redirectDisabled
+
+                return (
               <label
                 key={option.value}
-                className={`mode ${passAction === option.value ? 'mode--active' : ''}`}
+                className={`mode ${passAction === option.value ? 'mode--active' : ''} ${optionDisabled ? 'mode--disabled' : ''}`}
               >
                 <input
                   type="radio"
                   name="pass-action"
                   value={option.value}
                   checked={passAction === option.value}
+                  disabled={optionDisabled}
                   onChange={() => {
+                    if (optionDisabled) {
+                      return
+                    }
+
                     resetCreationState()
                     setPassAction(option.value)
                   }}
                 />
                 <span>{option.label}</span>
               </label>
+                )
+              })()
             ))}
           </fieldset>
+
+          {redirectDisabled ? (
+            <p className="helper">Automatic redirect is only available for one destination.</p>
+          ) : null}
 
           <fieldset className="modes">
             <legend>Keep path for</legend>
@@ -666,12 +756,7 @@ function BuilderPage() {
 
           {isPermanentPath ? (
             <div className="actions">
-              <a
-                className="button button--ghost"
-                href={DONATE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <a className="button button--ghost" href={SUPPORT_PAGE_PATH}>
                 {supportGateletCtaLabel}
               </a>
             </div>
@@ -738,7 +823,7 @@ function BuilderPage() {
           <div className="route-preview stack">
             <p className="caption">Route preview</p>
             <code className="inline-code">{gateUrl}</code>
-            <p className="helper">Public route. Private destination.</p>
+            <p className="helper">Public route. Friction first.</p>
           </div>
 
           <dl className="summary-grid">
@@ -782,12 +867,6 @@ function BuilderPage() {
 
           {!passActionReady ? (
             <p className="notice notice--error">Immediate redirect requires exactly one link.</p>
-          ) : null}
-
-          {overflowCount > 0 ? (
-            <p className="notice notice--error">
-              Remove {overflowCount} extra link{overflowCount === 1 ? '' : 's'} to stay within the limit.
-            </p>
           ) : null}
 
           <ul className="link-list">
@@ -1399,6 +1478,207 @@ function AbusePage() {
   )
 }
 
+function SupportPage() {
+  const homePageCtaLabel = useHomePageCtaLabel()
+  const [isThankYouState] = useState(() => getSupportReturnState())
+  const [supportState, setSupportState] = useState<'loading' | 'ready' | 'error'>(
+    isThankYouState ? 'ready' : 'loading',
+  )
+  const [supportConfig, setSupportConfig] = useState<SupportConfig>({
+    monthlyUrl: null,
+    oneTimeUrl: null,
+  })
+
+  useEffect(() => {
+    if (isThankYouState) {
+      return
+    }
+
+    let active = true
+
+    async function loadSupportConfig() {
+      try {
+        const response = await fetch('/api/support', {
+          headers: {
+            accept: 'application/json',
+          },
+        })
+
+        const payload = await readApiPayload<SupportConfigResponse>(response)
+
+        if (!active) {
+          return
+        }
+
+        if (!response.ok || !payload?.ok) {
+          setSupportState('error')
+          return
+        }
+
+        setSupportConfig(payload.support)
+        setSupportState('ready')
+      } catch {
+        if (!active) {
+          return
+        }
+
+        setSupportState('error')
+      }
+    }
+
+    void loadSupportConfig()
+
+    return () => {
+      active = false
+    }
+  }, [isThankYouState])
+
+  const hasSupportLinks = Boolean(supportConfig.oneTimeUrl || supportConfig.monthlyUrl)
+
+  return (
+    <div className="screen screen--narrow">
+      <header className="bar">
+        <a className="brand" href="/">
+          Gatelet
+        </a>
+        <nav className="nav">
+          <a href="/">{homePageCtaLabel}</a>
+        </nav>
+      </header>
+
+      <main className="card support-card support-card--quiet stack">
+          {isThankYouState ? (
+            <>
+              <p className="caption">Thank you</p>
+              <h1>Thank you for backing Gatelet.</h1>
+
+              <p className="support-lede">
+                Your support helps keep the tool small, useful, and willing to block bad traffic.
+              </p>
+
+              <div className="support-thanks stack">
+                <p>
+                  Thank you for helping keep the anti-bot part real instead of ornamental.
+                </p>
+                <p>
+                  Thank you for funding the boring infrastructure work so the product does not have
+                  to become one.
+                </p>
+              </div>
+
+              <div className="actions">
+                <a className="button" href="/">
+                  {homePageCtaLabel}
+                </a>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="caption">Support Gatelet</p>
+              <h1>Keep Gatelet useful.</h1>
+
+              <p className="support-lede">
+                Gatelet exists to put friction in front of bots, scrapers, and lazy AI ingestion.
+              </p>
+
+              <p>
+                If that helps you, thank you for considering support. This is not a funnel. It just
+                helps pay for hosting, storage, bandwidth, and abuse cleanup.
+              </p>
+
+              <div className="support-thanks stack">
+                <p className="caption">Thank you</p>
+                <p>Thank you for helping keep the anti-bot part real.</p>
+                <p>Thank you for making room for a direct ask instead of a louder product.</p>
+              </div>
+
+              {supportState === 'loading' ? (
+                <div className="placeholder">Loading support options…</div>
+              ) : null}
+
+              {supportState === 'ready' && hasSupportLinks ? (
+                <div className="support-checkout stack">
+                  <p className="caption">Support options</p>
+
+                  <div className="actions">
+                    {supportConfig.oneTimeUrl ? (
+                      <a className="button" href={supportConfig.oneTimeUrl}>
+                        One-time support
+                      </a>
+                    ) : null}
+
+                    {supportConfig.monthlyUrl ? (
+                      <a className="button button--ghost" href={supportConfig.monthlyUrl}>
+                        Monthly support
+                      </a>
+                    ) : null}
+
+                  </div>
+
+                  <p className="helper">
+                    Stripe hosts checkout. Gatelet does not store card details.
+                  </p>
+                </div>
+              ) : null}
+
+              {supportState === 'error' || (supportState === 'ready' && !hasSupportLinks) ? (
+                <div className="support-checkout support-fallback stack">
+                  <p className="caption">Support options</p>
+
+                  <p className="helper">
+                    Support checkout is not configured here yet. Email{' '}
+                    <a href={SUPPORT_EMAIL_URL}>hello@gatelet.com</a> if you still want to help.
+                  </p>
+
+                  <div className="actions">
+                    <a className="button" href={SUPPORT_EMAIL_URL}>
+                      Support by email
+                    </a>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
+
+          <div className="support-goose stack">
+            <p className="caption">{isThankYouState ? 'With thanks' : 'Resident goose'}</p>
+
+            <pre className="goose-art goose-art--quiet" aria-label="ASCII art goose">
+{String.raw`        _
+    __(.)<
+    \___)
+`}
+            </pre>
+
+            <p className="support-note">
+              {isThankYouState
+                ? 'Thank you for helping a stubborn little gate stay useful without becoming a sales machine.'
+                : 'Thank you for helping a stubborn little gate keep bad traffic out.'}
+            </p>
+
+            <ul className="support-list">
+              {isThankYouState ? (
+                <>
+                  <li>Thank you for backing anti-bot friction.</li>
+                  <li>Thank you for helping keep the ask small and honest.</li>
+                  <li>Thank you for keeping Gatelet blunt.</li>
+                </>
+              ) : (
+                <>
+                  <li>Thank you for backing anti-bot friction.</li>
+                  <li>Thank you for making scrapers work harder.</li>
+                  <li>Thank you for keeping Gatelet blunt.</li>
+                </>
+              )}
+            </ul>
+          </div>
+      </main>
+
+      <SiteFooter />
+    </div>
+  )
+}
+
 function App() {
   const currentRoute = getCurrentRoute()
 
@@ -1416,6 +1696,10 @@ function App() {
 
   if (currentRoute === 'abuse') {
     return <AbusePage />
+  }
+
+  if (currentRoute === 'support') {
+    return <SupportPage />
   }
 
   if (currentRoute) {

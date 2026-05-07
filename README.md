@@ -26,7 +26,7 @@ npm run lint
 
 ## Current Project Shape
 
-- `src/` contains the one-page Phase 1 app shell and the public route shell.
+- `src/` contains the builder, public gate shell, and the static support/legal pages.
 - `functions/` contains Cloudflare Pages Functions such as `/api/health`.
 - `migrations/` contains the starting D1 schema for gates, gate links, and access events.
 - `public/_redirects` keeps slug routes on the SPA while preserving API routes.
@@ -46,6 +46,7 @@ npm run lint
 - Gates now support configurable retention windows plus a permanent option.
 - Expired gates are purged during gate-related traffic, and any gate with more than 90 days of inactivity is also deleted.
 - Selecting a permanent path in the builder shows a support CTA because those routes skip fixed expiry and can stay live until they hit the 90-day inactivity cutoff.
+- The support page can read Stripe Payment Links from `STRIPE_SUPPORT_ONE_TIME_URL` and `STRIPE_SUPPORT_MONTHLY_URL` at runtime.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
 - `GATELET_CREATE_RATE_LIMIT_MAX` defaults to `5` successful creates per client.
 - `GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES` defaults to `60`.
@@ -84,6 +85,15 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 Those are Cloudflare's documented test keys for localhost and local Pages development.
 
 You can also add `FAILURE_REDIRECT_URL` to `.dev.vars` to send failed unlock attempts to an external ad page instead of the built-in fallback route.
+
+Optional support-page Stripe links in `.dev.vars`:
+
+```dotenv
+STRIPE_SUPPORT_ONE_TIME_URL=https://buy.stripe.com/your-one-time-link
+STRIPE_SUPPORT_MONTHLY_URL=https://buy.stripe.com/your-monthly-link
+```
+
+Configure the Stripe Payment Link success URL as `https://your-domain/support?thanks=1` and the cancel URL as `https://your-domain/support` so Gatelet can return to a quiet thank-you state after checkout.
 
 Optional abuse-control overrides in `.dev.vars`:
 

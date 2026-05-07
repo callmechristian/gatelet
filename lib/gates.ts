@@ -24,6 +24,8 @@ export type GateletEnv = {
   GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES?: string
+  STRIPE_SUPPORT_MONTHLY_URL?: string
+  STRIPE_SUPPORT_ONE_TIME_URL?: string
   TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string
 }
@@ -101,7 +103,7 @@ export const MAX_LINKS = 5
 export const MIN_PASSWORD_LENGTH = 4
 export const MIN_SLUG_LENGTH = 3
 export const MAX_SLUG_LENGTH = 64
-export const RESERVED_SLUGS = new Set(['api', 'denied'])
+export const RESERVED_SLUGS = new Set(['api', 'abuse', 'denied', 'privacy', 'support', 'terms'])
 
 export function errorResponse(
   status: number,
