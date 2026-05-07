@@ -41,6 +41,8 @@ This list maps the current repo state to the roadmap. Items that require real Cl
 ### Implemented beyond the original Phase 1 roadmap
 
 - [x] Add an optional immediate redirect-on-pass mode instead of always revealing links
+- [x] Add automatic gate expiration with configurable retention windows
+- [x] Add inactivity-based cleanup for gates with over 90 days without traffic
 
 ## Still Needed For Phase 1 Launch
 
@@ -67,7 +69,7 @@ This list maps the current repo state to the roadmap. Items that require real Cl
 
 - [ ] Support revealed text blocks or notes
 - [ ] Support simple file download gating
-- [ ] Add expiring gates
+- [x] Add expiring gates
 - [ ] Add optional one-time access gates
 - [ ] Add better abuse review tooling
 
@@ -82,7 +84,6 @@ This list maps the current repo state to the roadmap. Items that require real Cl
 ### Phase 4: Monetization and reliability improvements
 
 - [ ] Improve ad handling rules for abuse traffic
-- [ ] Add optional premium features if needed
 - [ ] Add improved moderation tools
 - [ ] Add stronger anti-abuse heuristics
 - [ ] Add better observability and alerting

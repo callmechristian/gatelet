@@ -16,6 +16,8 @@ type CreatedGate = {
   mode: GateMode
   passAction: PassAction
   linkCount: number
+  retentionDays: number | null
+  expiresAt: string | null
   url: string
 }
 
@@ -88,6 +90,16 @@ const passActions = [
   { value: 'redirect', label: 'Redirect immediately' },
 ] satisfies Array<{ value: PassAction; label: string }>
 
+type RetentionValue = number | 'permanent'
+
+const retentionOptions = [
+  { value: 1, label: '24 hours' },
+  { value: 7, label: '7 days' },
+  { value: 30, label: '30 days' },
+  { value: 90, label: '90 days' },
+  { value: 'permanent', label: 'Permanent' },
+] satisfies Array<{ value: RetentionValue; label: string }>
+
 function createRandomSlug() {
   const alphabet = 'abcdefghijkmnopqrstuvwxyz23456789'
   let slug = ''
@@ -140,6 +152,18 @@ function formatPassAction(passAction: PassAction) {
   return passAction === 'redirect' ? 'Redirect' : 'Reveal'
 }
 
+function formatRetentionDays(retentionDays: number | null | 'permanent') {
+  if (retentionDays === null || retentionDays === 'permanent') {
+    return 'Permanent'
+  }
+
+  if (retentionDays === 1) {
+    return '24 hours'
+  }
+
+  return `${retentionDays} days`
+}
+
 function getCurrentRoute() {
   if (typeof window === 'undefined') {
     return ''
@@ -151,6 +175,44 @@ function getCurrentRoute() {
 // ── Donation / legal constants ────────────────────────────────────────────────
 // Replace DONATE_URL with the real donation page once configured.
 const DONATE_URL = '#donate'
+const HOME_PAGE_CTA_LABELS = [
+  'Gate your own link ->',
+  'Start your own gate ->',
+  'Protect your own link ->',
+  'Make your own gate ->',
+] as const
+
+const SUPPORT_GATELET_CTA_LABELS = [
+  'Consider supporting Gatelet ->',
+  'Help keep Gatelet running ->',
+  'Back permanent paths ->',
+  'Support long-lived gates ->',
+] as const
+
+function pickCtaLabel(labels: readonly string[]) {
+  if (!globalThis.crypto?.getRandomValues) {
+    return labels[0]
+  }
+
+  const randomValue = new Uint32Array(1)
+  globalThis.crypto.getRandomValues(randomValue)
+
+  return labels[randomValue[0] % labels.length]
+}
+
+function useCtaLabel(labels: readonly string[]) {
+  const [label] = useState<string>(() => pickCtaLabel(labels))
+
+  return label
+}
+
+function useHomePageCtaLabel() {
+  return useCtaLabel(HOME_PAGE_CTA_LABELS)
+}
+
+function useSupportGateletCtaLabel() {
+  return useCtaLabel(SUPPORT_GATELET_CTA_LABELS)
+}
 
 function SiteFooter() {
   return (
@@ -253,10 +315,12 @@ function loadTurnstileApi() {
 }
 
 function BuilderPage() {
+  const supportGateletCtaLabel = useSupportGateletCtaLabel()
   const [linksInput, setLinksInput] = useState('https://example.com/invite')
   const [slug, setSlug] = useState('drop')
   const [mode, setMode] = useState<GateMode>('captcha')
   const [passAction, setPassAction] = useState<PassAction>('reveal')
+  const [retentionDays, setRetentionDays] = useState<RetentionValue>(30)
   const [password, setPassword] = useState('')
   const [slugStatus, setSlugStatus] = useState<
     'idle' | 'checking' | 'available' | 'unavailable' | 'error'
@@ -287,6 +351,7 @@ function BuilderPage() {
   const requiresSingleLink = passAction === 'redirect'
   const passwordReady = !requiresPassword || password.trim().length >= 4
   const passActionReady = !requiresSingleLink || validLinks.length === 1
+  const isPermanentPath = retentionDays === 'permanent'
   const formReady =
     slugReady &&
     slugAvailable &&
@@ -385,6 +450,7 @@ function BuilderPage() {
           slug: normalizedSlug,
           mode,
           passAction,
+          retentionDays,
           password: requiresPassword ? password.trim() : undefined,
           links: validLinks,
         }),
@@ -405,7 +471,11 @@ function BuilderPage() {
 
       setCreatedGate(payload.gate)
       setCreateState('success')
-      setCreateMessage('Gate created.')
+      setCreateMessage(
+        payload.gate.retentionDays === null
+          ? 'Permanent gate created. It stays live unless it sits inactive for 90 days.'
+          : `Gate created. Auto-deletes in ${formatRetentionDays(payload.gate.retentionDays)}.`,
+      )
     } catch {
       setCreateState('error')
       setCreateMessage('Could not create gate. If you are running locally, use npm run dev.')
@@ -438,12 +508,29 @@ function BuilderPage() {
         </a>
 
         <nav className="nav">
-          <a href="/api/health">Health</a>
+          <a className="health-link" href="/api/health">
+            Edge health
+          </a>
         </nav>
       </header>
 
       <main className="layout">
-        <section className="card stack">
+        <section className="card card--builder stack">
+          <div className="builder-intro stack">
+            <p className="caption">Anonymous checkpoint builder</p>
+            <h1>Put a gate in front of any link.</h1>
+            <p className="lede">
+              Gatelet turns a plain URL into a public route with friction by design. Add a
+              password, add CAPTCHA, or both, then decide whether a pass reveals or redirects.
+            </p>
+
+            <div className="builder-marks">
+              <span className="chip chip--active">No account</span>
+              <span className="chip chip--active">Fast route</span>
+              <span className="chip chip--active">Pass or fail</span>
+            </div>
+          </div>
+
           <div className="field">
             <label htmlFor="links">Links</label>
             <textarea
@@ -548,6 +635,48 @@ function BuilderPage() {
             ))}
           </fieldset>
 
+          <fieldset className="modes">
+            <legend>Keep path for</legend>
+
+            {retentionOptions.map((option) => (
+              <label
+                key={option.value}
+                className={`mode ${retentionDays === option.value ? 'mode--active' : ''}`}
+              >
+                <input
+                  type="radio"
+                  name="retention-days"
+                  value={option.value}
+                  checked={retentionDays === option.value}
+                  onChange={() => {
+                    resetCreationState()
+                    setRetentionDays(option.value)
+                  }}
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </fieldset>
+
+          <p className="helper">
+            {isPermanentPath
+              ? 'Permanent paths skip a fixed expiry, but inactive routes are still deleted after 90 days without traffic.'
+              : 'Expired gates are deleted during active traffic, and inactive routes age out after 90 days.'}
+          </p>
+
+          {isPermanentPath ? (
+            <div className="actions">
+              <a
+                className="button button--ghost"
+                href={DONATE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {supportGateletCtaLabel}
+              </a>
+            </div>
+          ) : null}
+
           {requiresSingleLink ? (
             <p className="helper">Immediate redirect requires exactly one destination URL.</p>
           ) : null}
@@ -605,10 +734,11 @@ function BuilderPage() {
           ) : null}
         </section>
 
-        <aside className="card card--aside stack">
-          <div>
-            <p className="caption">URL</p>
+        <aside className="card card--aside card--checkpoint stack">
+          <div className="route-preview stack">
+            <p className="caption">Route preview</p>
             <code className="inline-code">{gateUrl}</code>
+            <p className="helper">Public route. Private destination.</p>
           </div>
 
           <dl className="summary-grid">
@@ -623,6 +753,10 @@ function BuilderPage() {
             <div>
               <dt>Links</dt>
               <dd>{visibleLinks.length}</dd>
+            </div>
+            <div>
+              <dt>Retention</dt>
+              <dd>{formatRetentionDays(retentionDays)}</dd>
             </div>
             <div>
               <dt>Status</dt>
@@ -954,22 +1088,15 @@ function GateRouteShell({ slug }: { slug: string }) {
     unlockState !== 'success' &&
     (!requiresCaptcha || Boolean(gate?.captchaConfigured && captchaToken.trim())) &&
     (!requiresPassword || password.trim().length > 0)
+  const authTypes = [
+    ...(requiresCaptcha ? ['CAPTCHA'] : []),
+    ...(requiresPassword ? ['Password'] : []),
+  ]
 
   return (
     <div className="screen screen--narrow">
-      <header className="bar">
-        <a className="brand" href="/">
-          Gatelet
-        </a>
-
-        <nav className="nav">
-          <a href="/">Back</a>
-        </nav>
-      </header>
-
       <main className="card gate-card stack">
         <div className="gate-head">
-          <p className="caption">Route</p>
           <h1>/{displaySlug}</h1>
         </div>
 
@@ -982,35 +1109,12 @@ function GateRouteShell({ slug }: { slug: string }) {
         {gate ? (
           <>
             <div className="chips">
-              <span className={`chip ${gate.mode === 'captcha' ? 'chip--active' : ''}`}>
-                CAPTCHA
-              </span>
-              <span className={`chip ${gate.mode === 'password' ? 'chip--active' : ''}`}>
-                Password
-              </span>
-              <span className={`chip ${gate.mode === 'captcha_password' ? 'chip--active' : ''}`}>
-                Both
-              </span>
+              {authTypes.map((authType) => (
+                <span key={authType} className="chip chip--active">
+                  {authType}
+                </span>
+              ))}
             </div>
-
-            <dl className="summary-grid">
-              <div>
-                <dt>Mode</dt>
-                <dd>{formatMode(gate.mode)}</dd>
-              </div>
-              <div>
-                <dt>On pass</dt>
-                <dd>{formatPassAction(gate.passAction)}</dd>
-              </div>
-              <div>
-                <dt>Links</dt>
-                <dd>{gate.linkCount}</dd>
-              </div>
-              <div>
-                <dt>Status</dt>
-                <dd>{unlockState === 'success' ? 'Unlocked' : 'Locked'}</dd>
-              </div>
-            </dl>
 
             {requiresPassword ? (
               <div className="field">
@@ -1039,12 +1143,6 @@ function GateRouteShell({ slug }: { slug: string }) {
             ) : null}
 
             {message ? <p className="notice notice--error">{message}</p> : null}
-
-            <p className="helper">
-              {redirectsOnPass
-                ? 'Successful pass redirects immediately to the stored destination.'
-                : 'Successful pass reveals the stored links below.'}
-            </p>
 
             <div className="actions">
               <button
@@ -1086,6 +1184,8 @@ function GateRouteShell({ slug }: { slug: string }) {
 }
 
 function FailurePage() {
+  const homePageCtaLabel = useHomePageCtaLabel()
+
   return (
     <div className="screen screen--narrow">
       <header className="bar">
@@ -1094,7 +1194,7 @@ function FailurePage() {
         </a>
 
         <nav className="nav">
-          <a href="/">Back</a>
+          <a href="/">{homePageCtaLabel}</a>
         </nav>
       </header>
 
@@ -1114,7 +1214,7 @@ function FailurePage() {
 
         <div className="actions">
           <a className="button" href="/">
-            Gate your own link
+            {homePageCtaLabel}
           </a>
         </div>
       </main>
@@ -1131,6 +1231,8 @@ function LegalPage({
   title: string
   children: React.ReactNode
 }) {
+  const homePageCtaLabel = useHomePageCtaLabel()
+
   return (
     <div className="screen screen--narrow">
       <header className="bar">
@@ -1138,7 +1240,7 @@ function LegalPage({
           Gatelet
         </a>
         <nav className="nav">
-          <a href="/">Home</a>
+          <a href="/">{homePageCtaLabel}</a>
         </nav>
       </header>
 

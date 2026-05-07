@@ -43,6 +43,9 @@ npm run lint
 - CAPTCHA and combined modes now render Turnstile on the public gate page when both keys are available.
 - Gates can either reveal stored links or redirect immediately after a successful pass.
 - Immediate redirect currently requires exactly one destination URL.
+- Gates now support configurable retention windows plus a permanent option.
+- Expired gates are purged during gate-related traffic, and any gate with more than 90 days of inactivity is also deleted.
+- Selecting a permanent path in the builder shows a support CTA because those routes skip fixed expiry and can stay live until they hit the 90-day inactivity cutoff.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
 - `GATELET_CREATE_RATE_LIMIT_MAX` defaults to `5` successful creates per client.
 - `GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES` defaults to `60`.
@@ -65,6 +68,7 @@ That gives you:
 - the SPA frontend from the Vite dev server on `127.0.0.1:5173`
 - Pages Functions under `/api/*`, proxied from Vite to the local Pages runtime on `127.0.0.1:8788`
 - a persisted local D1 database backing `GATELET_DB`
+- builder controls for path retention, with gates expiring after the selected window
 
 If you only need the frontend dev server, use `npm run dev:client`.
 

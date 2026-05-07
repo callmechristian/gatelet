@@ -1,4 +1,5 @@
 import {
+  deleteExpiredGates,
   errorResponse,
   findGateBySlug,
   normalizeSlug,
@@ -20,6 +21,8 @@ export async function onRequestGet(context: {
       'Database binding unavailable. Add GATELET_DB to wrangler.jsonc.',
     )
   }
+
+  await deleteExpiredGates(db)
 
   const rawSlug = Array.isArray(context.params.slug)
     ? context.params.slug[0] ?? ''

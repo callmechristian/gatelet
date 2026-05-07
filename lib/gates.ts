@@ -43,6 +43,7 @@ type GateRow = {
   password_hash: string | null
   status: 'active' | 'disabled'
   destination_count: number
+  expires_at: string | null
 }
 
 type GateLinkRow = {
@@ -79,6 +80,7 @@ export type GateRecord = {
   passwordHash: string | null
   status: 'active' | 'disabled'
   linkCount: number
+  expiresAt: string | null
 }
 
 const encoder = new TextEncoder()
@@ -89,6 +91,11 @@ const DEFAULT_CREATE_RATE_LIMIT_MAX = 5
 const DEFAULT_CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX = 8
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
+const DEFAULT_RETENTION_DAYS = 30
+const PERMANENT_RETENTION_VALUE = 'permanent'
+const INACTIVE_GATE_CLEANUP_DAYS = 90
+const MIN_RETENTION_DAYS = 1
+const MAX_RETENTION_DAYS = 365
 
 export const MAX_LINKS = 5
 export const MIN_PASSWORD_LENGTH = 4
@@ -179,6 +186,42 @@ export function parsePassAction(value: unknown): PassAction | null {
   }
 
   return null
+}
+
+export function parseRetentionDays(value: unknown) {
+  if (value === PERMANENT_RETENTION_VALUE) {
+    return {
+      ok: true as const,
+      retentionDays: null,
+    }
+  }
+
+  const rawValue = value === undefined ? DEFAULT_RETENTION_DAYS : value
+  const retentionDays =
+    typeof rawValue === 'string' && rawValue.trim()
+      ? Number(rawValue)
+      : typeof rawValue === 'number'
+        ? rawValue
+        : Number.NaN
+
+  if (!Number.isInteger(retentionDays)) {
+    return {
+      ok: false as const,
+      message: 'Retention must be a whole number of days.',
+    }
+  }
+
+  if (retentionDays < MIN_RETENTION_DAYS || retentionDays > MAX_RETENTION_DAYS) {
+    return {
+      ok: false as const,
+      message: `Retention must be between ${MIN_RETENTION_DAYS} and ${MAX_RETENTION_DAYS} days.`,
+    }
+  }
+
+  return {
+    ok: true as const,
+    retentionDays,
+  }
 }
 
 export function validateLinks(value: unknown) {
@@ -304,12 +347,46 @@ export async function verifyPassword(password: string, storedHash: string | null
   return constantTimeEqual(expectedHash, actualHash)
 }
 
+export async function deleteExpiredGates(db: GateletDatabase) {
+  const expiredOrInactiveGateIdsQuery =
+    `SELECT id
+     FROM gates
+     WHERE expires_at IS NOT NULL
+       AND expires_at <= CURRENT_TIMESTAMP
+      UNION
+      SELECT id
+      FROM gates
+      WHERE created_at <= datetime('now', '-${INACTIVE_GATE_CLEANUP_DAYS} days')
+        AND NOT EXISTS (
+          SELECT 1
+          FROM access_events
+          WHERE access_events.gate_id = gates.id
+            AND access_events.created_at > datetime('now', '-${INACTIVE_GATE_CLEANUP_DAYS} days')
+        )`
+
+  await db.batch([
+    db.prepare(
+      `DELETE FROM gate_links
+       WHERE gate_id IN (${expiredOrInactiveGateIdsQuery})`,
+    ),
+    db.prepare(
+      `DELETE FROM access_events
+       WHERE gate_id IN (${expiredOrInactiveGateIdsQuery})`,
+    ),
+    db.prepare(
+      `DELETE FROM gates
+       WHERE id IN (${expiredOrInactiveGateIdsQuery})`,
+    ),
+  ])
+}
+
 export async function findGateBySlug(db: GateletDatabase, slug: string) {
   const row = await db
     .prepare(
-      `SELECT id, slug, mode, pass_action, password_hash, status, destination_count
+      `SELECT id, slug, mode, pass_action, password_hash, status, destination_count, expires_at
        FROM gates
        WHERE slug = ?
+         AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
        LIMIT 1`,
     )
     .bind(slug)
@@ -327,6 +404,7 @@ export async function findGateBySlug(db: GateletDatabase, slug: string) {
     passwordHash: row.password_hash,
     status: row.status,
     linkCount: row.destination_count,
+    expiresAt: row.expires_at,
   } satisfies GateRecord
 }
 

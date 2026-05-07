@@ -1,11 +1,13 @@
 import {
   checkCreateRateLimit,
+  deleteExpiredGates,
   MIN_PASSWORD_LENGTH,
   errorResponse,
   hashPassword,
   logAccessEvent,
   parseGateMode,
   parsePassAction,
+  parseRetentionDays,
   readJsonBody,
   rateLimitResponse,
   type GateletEnv,
@@ -17,6 +19,7 @@ type CreateGateRequest = {
   slug?: unknown
   mode?: unknown
   passAction?: unknown
+  retentionDays?: unknown
   password?: unknown
   links?: unknown
 }
@@ -34,6 +37,8 @@ export async function onRequestPost(context: {
       'Database binding unavailable. Add GATELET_DB to wrangler.jsonc.',
     )
   }
+
+  await deleteExpiredGates(db)
 
   const createRateLimit = await checkCreateRateLimit(db, context.request, context.env)
 
@@ -73,6 +78,12 @@ export async function onRequestPost(context: {
     )
   }
 
+  const retentionResult = parseRetentionDays(body.retentionDays)
+
+  if (!retentionResult.ok) {
+    return errorResponse(400, 'invalid_retention', retentionResult.message)
+  }
+
   const linksResult = validateLinks(body.links)
 
   if (!linksResult.ok) {
@@ -108,13 +119,23 @@ export async function onRequestPost(context: {
 
   const gateId = crypto.randomUUID()
   const passwordHash = mode === 'captcha' ? null : await hashPassword(password)
+  const expiryModifier =
+    retentionResult.retentionDays === null
+      ? null
+      : `+${retentionResult.retentionDays} day${retentionResult.retentionDays === 1 ? '' : 's'}`
+  const expiresAt =
+    retentionResult.retentionDays === null
+      ? null
+      : new Date(
+          Date.now() + retentionResult.retentionDays * 24 * 60 * 60 * 1000,
+        ).toISOString()
 
   try {
     const statements = [
       db
         .prepare(
-          `INSERT INTO gates (id, slug, mode, pass_action, password_hash, destination_count)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO gates (id, slug, mode, pass_action, password_hash, destination_count, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE datetime('now', ?) END)`,
         )
         .bind(
           gateId,
@@ -123,6 +144,8 @@ export async function onRequestPost(context: {
           passAction,
           passwordHash,
           linksResult.links.length,
+          expiryModifier,
+          expiryModifier,
         ),
       ...linksResult.links.map((link, index) =>
         db
@@ -156,6 +179,8 @@ export async function onRequestPost(context: {
         mode,
         passAction,
         linkCount: linksResult.links.length,
+        retentionDays: retentionResult.retentionDays,
+        expiresAt,
         url: `${url.origin}/${slugResult.slug}`,
       },
     },
