@@ -56,10 +56,10 @@ This list maps the current repo state to the roadmap. Items that require real Cl
 - [ ] Finalize deploy workflow and production checks
 - [ ] Verify or set the final production abuse-threshold values
 - [x] Add legal basics: privacy, terms, abuse contact
-- [ ] Smoke test gate creation in a production-like environment
-- [ ] Smoke test successful gated access in a production-like environment
-- [ ] Smoke test failed-access redirect behavior in a production-like environment
-- [ ] Smoke test slug collision handling in a production-like environment
+- [x] Smoke test gate creation in a production-like environment
+- [x] Smoke test successful gated access in a production-like environment
+- [x] Smoke test failed-access redirect behavior in a production-like environment
+- [x] Smoke test slug collision handling in a production-like environment
 
 ## Later Roadmap Backlog
 

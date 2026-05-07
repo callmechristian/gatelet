@@ -19,6 +19,7 @@ npm run build
 npm run db:migrate:local
 npm run preview
 npm run preview:cf
+npm run smoke:prodlike
 npm run deploy:cf
 npm run lint
 ```
@@ -88,6 +89,61 @@ GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES=60
 GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX=8
 GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=15
 ```
+
+You can start from `.dev.vars.example` and copy the values you actually want in `.dev.vars`.
+
+If you are rerunning the local smoke flow repeatedly, temporarily set `GATELET_CREATE_RATE_LIMIT_MAX=0` and `GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX=0` in `.dev.vars` so the smoke client does not trip the abuse limits during iterative testing.
+
+## Production-Like Smoke Checks
+
+The fastest production-like lane in this repo is built assets plus Pages Functions via `npm run preview:cf`. The same smoke runner can also hit a Cloudflare Pages preview deployment later by changing the base URL.
+
+Automated smoke run against local built preview:
+
+```bash
+npm run db:migrate:local
+npm run smoke:prodlike:reset-local
+npm run preview:cf
+```
+
+In a second terminal:
+
+```powershell
+$env:GATELET_SMOKE_BASE_URL='http://127.0.0.1:8788'
+npm run smoke:prodlike
+```
+
+By default, the runner asserts that failed unlock attempts return the built-in `/denied` fallback URL.
+
+To cover the failed-access redirect path as well, add `FAILURE_REDIRECT_URL` to `.dev.vars`, restart the preview, and pass the same URL to the runner:
+
+```powershell
+$env:GATELET_SMOKE_BASE_URL='http://127.0.0.1:8788'
+$env:GATELET_SMOKE_EXPECTED_FAILURE_REDIRECT_URL='https://example.com/failed-ad'
+npm run smoke:prodlike
+```
+
+If you prefer direct flags instead of environment variables, run `node scripts/smoke-production-like.mjs --base-url <url>`.
+
+What the automated smoke runner verifies:
+
+- a unique slug reports as available before create
+- a password reveal gate can be created and fetched back via public metadata
+- the same slug is rejected on duplicate create
+- a wrong password returns the expected failed-access redirect URL
+- a correct password reveals the stored links
+- a redirect gate returns `redirectUrl` on successful unlock
+
+Manual browser checklist before deploy:
+
+1. Create a reveal gate in the UI with a unique slug and two destination links.
+2. Open the returned public URL in a fresh tab and confirm the challenge UI matches the chosen gate mode.
+3. Submit an incorrect password and confirm the browser lands on the configured failed-access destination, or on `/denied` if no redirect is configured.
+4. Retry with the correct password and confirm the reveal gate shows the stored links in order.
+5. Create a second gate with immediate redirect enabled and one destination link, then confirm successful unlock navigates straight to that target.
+6. Return to the builder, reuse the first slug, and confirm the availability message and create request both reject it.
+
+When you have a non-production Cloudflare preview deployment, rerun the same smoke command against that preview URL instead of localhost.
 
 ## Phase 1 Focus
 
