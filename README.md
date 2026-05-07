@@ -40,7 +40,7 @@ npm run lint
 - Failed challenge attempts redirect to `FAILURE_REDIRECT_URL` when configured, otherwise they fall back to `/denied`.
 - CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
-- CAPTCHA and combined modes now render Turnstile on the public gate page when both keys are available.
+- The create-gate page and CAPTCHA-based public gates now render Turnstile when both keys are available.
 - Gates can either reveal stored links or redirect immediately after a successful pass.
 - Immediate redirect currently requires exactly one destination URL.
 - Gates now support configurable retention windows plus a permanent option.
@@ -83,6 +83,8 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 ```
 
 Those are Cloudflare's documented test keys for localhost and local Pages development.
+
+With those keys configured, the create-gate page also requires Turnstile before submission.
 
 You can also add `FAILURE_REDIRECT_URL` to `.dev.vars` to send failed unlock attempts to an external ad page instead of the built-in fallback route.
 
@@ -146,6 +148,8 @@ npm run smoke:prodlike
 ```
 
 If you prefer direct flags instead of environment variables, run `node scripts/smoke-production-like.mjs --base-url <url>`.
+
+When create-page Turnstile is enabled, the smoke runner submits Cloudflare's documented dummy token `XXXX.DUMMY.TOKEN.XXXX` by default. That works with the Turnstile test keys above. If you need to override it, set `GATELET_SMOKE_CREATE_CAPTCHA_TOKEN` or pass `--create-captcha-token`.
 
 What the automated smoke runner verifies:
 

@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 
 const DEFAULT_BASE_URL = process.env.GATELET_SMOKE_BASE_URL?.trim() || 'http://127.0.0.1:8788'
+const DEFAULT_CREATE_CAPTCHA_TOKEN =
+  process.env.GATELET_SMOKE_CREATE_CAPTCHA_TOKEN?.trim() || 'XXXX.DUMMY.TOKEN.XXXX'
 const DEFAULT_EXPECTED_FAILURE_REDIRECT_URL =
   process.env.GATELET_SMOKE_EXPECTED_FAILURE_REDIRECT_URL?.trim() || ''
 const REQUEST_TIMEOUT_MS = 15000
@@ -15,11 +17,13 @@ Usage:
 Options:
   --base-url <url>                         Base URL for the Gatelet app.
                                           Default: ${DEFAULT_BASE_URL}
+  --create-captcha-token <token>          Turnstile token to use when create-page CAPTCHA is enabled.
   --expected-failure-redirect-url <url>   Assert the failed unlock response returns this URL.
   --help                                   Show this help message.
 
 Environment variables:
   GATELET_SMOKE_BASE_URL
+  GATELET_SMOKE_CREATE_CAPTCHA_TOKEN
   GATELET_SMOKE_EXPECTED_FAILURE_REDIRECT_URL
 `)
 }
@@ -27,6 +31,7 @@ Environment variables:
 function parseArgs(argv) {
   const options = {
     baseUrl: DEFAULT_BASE_URL,
+    createCaptchaToken: DEFAULT_CREATE_CAPTCHA_TOKEN,
     expectedFailureRedirectUrl: DEFAULT_EXPECTED_FAILURE_REDIRECT_URL,
   }
   const positionals = []
@@ -47,6 +52,12 @@ function parseArgs(argv) {
 
     if (argument === '--expected-failure-redirect-url') {
       options.expectedFailureRedirectUrl = argv[index + 1]?.trim() || ''
+      index += 1
+      continue
+    }
+
+    if (argument === '--create-captcha-token') {
+      options.createCaptchaToken = argv[index + 1]?.trim() || ''
       index += 1
       continue
     }
@@ -164,6 +175,15 @@ async function checkAvailability(baseUrl, slug, expectedAvailable, requestHeader
   )
 }
 
+async function getCreateGateConfig(baseUrl, requestHeaders) {
+  const { response, payload } = await requestJson(baseUrl, '/api/gates/config', {}, requestHeaders)
+  assertStatus(response, 200, 'Get create gate config')
+  assertJsonObject(payload, 'Get create gate config')
+  ensure(payload.ok === true, 'Get create gate config: expected ok=true.')
+
+  return payload
+}
+
 async function createGate(baseUrl, body, requestHeaders, expectedStatus = 201) {
   const { response, payload } = await requestJson(baseUrl, '/api/gates', {
     method: 'POST',
@@ -230,6 +250,7 @@ async function main() {
   const requestHeaders = {
     'user-agent': `${SMOKE_USER_AGENT_PREFIX}${createRunId()}`,
   }
+  const createCaptchaToken = options.createCaptchaToken
   const expectedFailureRedirectUrl = options.expectedFailureRedirectUrl
     ? new URL(options.expectedFailureRedirectUrl).toString()
     : joinUrl(baseUrl, '/denied')
@@ -243,17 +264,24 @@ async function main() {
   console.log(`Base URL: ${baseUrl}`)
   console.log(`Fingerprint: ${requestHeaders['user-agent']}`)
 
+  const createGateConfig = await getCreateGateConfig(baseUrl, requestHeaders)
+  const createGateCaptchaEnabled = createGateConfig.createGateCaptchaConfigured === true
+  const createGateRequestBody = (body) => ({
+    ...body,
+    ...(createGateCaptchaEnabled ? { captchaToken: createCaptchaToken } : null),
+  })
+
   logStep(`Checking slug availability before creation for ${revealSlug}`)
   await checkAvailability(baseUrl, revealSlug, true, requestHeaders)
 
   logStep(`Creating reveal gate ${revealSlug}`)
-  const createdReveal = await createGate(baseUrl, {
+  const createdReveal = await createGate(baseUrl, createGateRequestBody({
     slug: revealSlug,
     mode: 'password',
     passAction: 'reveal',
     password: sharedPassword,
     links: revealLinks,
-  }, requestHeaders)
+  }), requestHeaders)
   ensure(createdReveal.ok === true, `Create gate for ${revealSlug}: expected ok=true.`)
   ensure(createdReveal.gate?.slug === revealSlug, `Create gate for ${revealSlug}: slug mismatch.`)
   ensure(
@@ -278,13 +306,13 @@ async function main() {
   logStep(`Verifying duplicate slug create is rejected for ${revealSlug}`)
   const duplicateCreate = await createGate(
     baseUrl,
-    {
+    createGateRequestBody({
       slug: revealSlug,
       mode: 'password',
       passAction: 'reveal',
       password: sharedPassword,
       links: revealLinks,
-    },
+    }),
     requestHeaders,
     409,
   )
@@ -329,13 +357,13 @@ async function main() {
   )
 
   logStep(`Creating redirect gate ${redirectSlug}`)
-  const createdRedirect = await createGate(baseUrl, {
+  const createdRedirect = await createGate(baseUrl, createGateRequestBody({
     slug: redirectSlug,
     mode: 'password',
     passAction: 'redirect',
     password: sharedPassword,
     links: [redirectLink],
-  }, requestHeaders)
+  }), requestHeaders)
   ensure(createdRedirect.ok === true, `Create gate for ${redirectSlug}: expected ok=true.`)
 
   logStep(`Verifying redirect gate metadata for ${redirectSlug}`)

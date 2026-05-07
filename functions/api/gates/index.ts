@@ -13,9 +13,11 @@ import {
   type GateletEnv,
   validateLinks,
   validateSlug,
+  verifyTurnstile,
 } from '../../../lib/gates'
 
 type CreateGateRequest = {
+  captchaToken?: unknown
   slug?: unknown
   mode?: unknown
   passAction?: unknown
@@ -106,6 +108,33 @@ export async function onRequestPost(context: {
       'invalid_password',
       `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
     )
+  }
+
+  const createGateCaptchaSecret = context.env.TURNSTILE_SECRET_KEY?.trim() ?? ''
+  const createGateCaptchaSiteKey = context.env.TURNSTILE_SITE_KEY?.trim() ?? ''
+  const createGateCaptchaEnabled =
+    createGateCaptchaSecret.length > 0 && createGateCaptchaSiteKey.length > 0
+
+  if (createGateCaptchaEnabled) {
+    const captchaToken = typeof body.captchaToken === 'string' ? body.captchaToken.trim() : ''
+
+    if (!captchaToken) {
+      return errorResponse(
+        400,
+        'invalid_captcha',
+        'Complete CAPTCHA before creating a gate.',
+      )
+    }
+
+    const captchaValid = await verifyTurnstile(
+      createGateCaptchaSecret,
+      captchaToken,
+      context.request,
+    )
+
+    if (!captchaValid) {
+      return errorResponse(400, 'invalid_captcha', 'CAPTCHA verification failed. Try again.')
+    }
   }
 
   const existingGate = await db

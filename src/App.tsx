@@ -34,6 +34,12 @@ type GateAvailabilityResponse = {
   }
 }
 
+type CreateGateConfigResponse = {
+  ok: true
+  captchaSiteKey: string | null
+  createGateCaptchaConfigured: boolean
+}
+
 type PublicGate = {
   slug: string
   mode: GateMode
@@ -346,9 +352,20 @@ function BuilderPage() {
   >('idle')
   const [createMessage, setCreateMessage] = useState('')
   const [createdGate, setCreatedGate] = useState<CreatedGate | null>(null)
+  const [createCaptchaConfigState, setCreateCaptchaConfigState] = useState<
+    'loading' | 'ready' | 'error'
+  >('loading')
+  const [createCaptchaConfigured, setCreateCaptchaConfigured] = useState(false)
+  const [createCaptchaSiteKey, setCreateCaptchaSiteKey] = useState('')
+  const [createCaptchaToken, setCreateCaptchaToken] = useState('')
+  const [createCaptchaState, setCreateCaptchaState] = useState<'idle' | 'ready' | 'error'>(
+    'idle',
+  )
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'unavailable'>(
     'idle',
   )
+  const createTurnstileContainerRef = useRef<HTMLDivElement | null>(null)
+  const createTurnstileWidgetIdRef = useRef<string | null>(null)
 
   const enteredLinks = getFilledLinks(linkInputs)
   const validLinks = enteredLinks.filter(isHttpUrl)
@@ -367,6 +384,18 @@ function BuilderPage() {
   const canAddMoreLinks = linkInputs.length < MAX_LINKS
   const passwordReady = !requiresPassword || password.trim().length >= 4
   const passActionReady = !requiresSingleLink || enteredLinks.length === 1
+  const createCaptchaRequired = createCaptchaConfigured && createCaptchaSiteKey.length > 0
+  const createCaptchaReady = !createCaptchaRequired || createCaptchaToken.trim().length > 0
+  const createCaptchaMessage =
+    createCaptchaConfigState === 'loading'
+      ? 'Loading create protection…'
+      : createCaptchaConfigState === 'error'
+        ? 'Create protection could not load. Refresh and try again.'
+        : createCaptchaState === 'error'
+          ? 'CAPTCHA could not load. Refresh and try again.'
+          : createCaptchaState === 'ready'
+            ? 'CAPTCHA complete.'
+            : 'Complete CAPTCHA before creating a gate.'
   const isPermanentPath = retentionDays === 'permanent'
   const formReady =
     slugReady &&
@@ -374,7 +403,9 @@ function BuilderPage() {
     validLinks.length > 0 &&
     invalidLinks.length === 0 &&
     passwordReady &&
-    passActionReady
+    passActionReady &&
+    createCaptchaConfigState !== 'loading' &&
+    createCaptchaReady
 
   function resetCreationState() {
     setCreateState('idle')
@@ -394,6 +425,17 @@ function BuilderPage() {
 
     setSlugStatus('idle')
     setSlugMessage('')
+  }
+
+  function resetCreateCaptchaWidget() {
+    const widgetId = createTurnstileWidgetIdRef.current
+
+    if (widgetId && window.turnstile) {
+      window.turnstile.reset(widgetId)
+    }
+
+    setCreateCaptchaToken('')
+    setCreateCaptchaState('idle')
   }
 
   function updateLinkInputs(nextLinkInputs: string[]) {
@@ -428,6 +470,51 @@ function BuilderPage() {
 
     updateLinkInputs(linkInputs.filter((_, entryIndex) => entryIndex !== index))
   }
+
+  useEffect(() => {
+    let active = true
+
+    async function loadCreateGateConfig() {
+      try {
+        const response = await fetch('/api/gates/config', {
+          headers: {
+            accept: 'application/json',
+          },
+        })
+
+        const payload = await readApiPayload<CreateGateConfigResponse>(response)
+
+        if (!active) {
+          return
+        }
+
+        if (!response.ok || !payload?.ok) {
+          setCreateCaptchaConfigState('error')
+          setCreateCaptchaConfigured(false)
+          setCreateCaptchaSiteKey('')
+          return
+        }
+
+        setCreateCaptchaConfigured(payload.createGateCaptchaConfigured)
+        setCreateCaptchaSiteKey(payload.captchaSiteKey?.trim() ?? '')
+        setCreateCaptchaConfigState('ready')
+      } catch {
+        if (!active) {
+          return
+        }
+
+        setCreateCaptchaConfigState('error')
+        setCreateCaptchaConfigured(false)
+        setCreateCaptchaSiteKey('')
+      }
+    }
+
+    void loadCreateGateConfig()
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!normalizedSlug || normalizedSlug.length < 3 || createdGate) {
@@ -478,8 +565,88 @@ function BuilderPage() {
     }
   }, [createdGate, normalizedSlug])
 
+  useEffect(() => {
+    const container = createTurnstileContainerRef.current
+
+    if (!createCaptchaRequired) {
+      createTurnstileWidgetIdRef.current = null
+      return
+    }
+
+    if (!container) {
+      return
+    }
+
+    let cancelled = false
+
+    container.innerHTML = ''
+
+    void loadTurnstileApi()
+      .then((turnstile) => {
+        if (cancelled || !createTurnstileContainerRef.current) {
+          return
+        }
+
+        const widgetId = turnstile.render(createTurnstileContainerRef.current, {
+          sitekey: createCaptchaSiteKey,
+          theme: 'light',
+          callback: (token) => {
+            if (cancelled) {
+              return
+            }
+
+            setCreateCaptchaToken(token)
+            setCreateCaptchaState('ready')
+            setCreateMessage('')
+          },
+          'expired-callback': () => {
+            if (cancelled) {
+              return
+            }
+
+            setCreateCaptchaToken('')
+            setCreateCaptchaState('idle')
+          },
+          'error-callback': () => {
+            if (cancelled) {
+              return
+            }
+
+            setCreateCaptchaToken('')
+            setCreateCaptchaState('error')
+          },
+        })
+
+        createTurnstileWidgetIdRef.current = widgetId
+      })
+      .catch(() => {
+        if (cancelled) {
+          return
+        }
+
+        setCreateCaptchaToken('')
+        setCreateCaptchaState('error')
+      })
+
+    return () => {
+      cancelled = true
+
+      if (createTurnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.remove(createTurnstileWidgetIdRef.current)
+      }
+
+      createTurnstileWidgetIdRef.current = null
+      container.innerHTML = ''
+    }
+  }, [createCaptchaRequired, createCaptchaSiteKey])
+
   async function handleCreateGate() {
     if (!formReady || createState === 'submitting' || createdGate) {
+      return
+    }
+
+    if (createCaptchaRequired && createCaptchaToken.trim().length === 0) {
+      setCreateMessage('Complete CAPTCHA before creating a gate.')
       return
     }
 
@@ -495,6 +662,7 @@ function BuilderPage() {
           accept: 'application/json',
         },
         body: JSON.stringify({
+          captchaToken: createCaptchaRequired ? createCaptchaToken.trim() : undefined,
           slug: normalizedSlug,
           mode,
           passAction,
@@ -507,6 +675,10 @@ function BuilderPage() {
       const payload = await readApiPayload<CreateGateResponse | ApiError>(response)
 
       if (!response.ok || !payload || !payload.ok) {
+        if (createCaptchaRequired) {
+          resetCreateCaptchaWidget()
+        }
+
         setCreateState('error')
         setCreateMessage(
           getApiErrorMessage(
@@ -525,6 +697,10 @@ function BuilderPage() {
           : `Gate created. Auto-deletes in ${formatRetentionDays(payload.gate.retentionDays)}.`,
       )
     } catch {
+      if (createCaptchaRequired) {
+        resetCreateCaptchaWidget()
+      }
+
       setCreateState('error')
       setCreateMessage('Could not create gate. If you are running locally, use npm run dev.')
     }
@@ -764,6 +940,27 @@ function BuilderPage() {
 
           {requiresSingleLink ? (
             <p className="helper">Immediate redirect requires exactly one destination URL.</p>
+          ) : null}
+
+          {createCaptchaConfigState === 'loading' ? (
+            <div className="placeholder">Loading create protection…</div>
+          ) : null}
+
+          {createCaptchaRequired ? (
+            <div className="turnstile-shell stack">
+              <div ref={createTurnstileContainerRef} className="turnstile-container" />
+              <p
+                className={`notice ${
+                  createCaptchaState === 'error' || createCaptchaConfigState === 'error'
+                    ? 'notice--error'
+                    : ''
+                }`}
+              >
+                {createCaptchaMessage}
+              </p>
+            </div>
+          ) : createCaptchaConfigState === 'error' ? (
+            <p className="notice notice--error">{createCaptchaMessage}</p>
           ) : null}
 
           {requiresPassword ? (
@@ -1582,15 +1779,9 @@ function SupportPage() {
               </p>
 
               <p>
-                If that helps you, thank you for considering support. This is not a funnel. It just
-                helps pay for hosting, storage, bandwidth, and abuse cleanup.
+                If that helps you, support keeps it online. This is not a funnel. It pays for
+                hosting, storage, bandwidth, and abuse cleanup.
               </p>
-
-              <div className="support-thanks stack">
-                <p className="caption">Thank you</p>
-                <p>Thank you for helping keep the anti-bot part real.</p>
-                <p>Thank you for making room for a direct ask instead of a louder product.</p>
-              </div>
 
               {supportState === 'loading' ? (
                 <div className="placeholder">Loading support options…</div>
@@ -1653,7 +1844,7 @@ function SupportPage() {
             <p className="support-note">
               {isThankYouState
                 ? 'Thank you for helping a stubborn little gate stay useful without becoming a sales machine.'
-                : 'Thank you for helping a stubborn little gate keep bad traffic out.'}
+                : 'A stubborn little gate for keeping bad traffic out.'}
             </p>
 
             <ul className="support-list">
@@ -1665,9 +1856,9 @@ function SupportPage() {
                 </>
               ) : (
                 <>
-                  <li>Thank you for backing anti-bot friction.</li>
-                  <li>Thank you for making scrapers work harder.</li>
-                  <li>Thank you for keeping Gatelet blunt.</li>
+                  <li>Funds hosting, storage, and bandwidth.</li>
+                  <li>Keeps abuse cleanup in the product.</li>
+                  <li>Keeps Gatelet small and blunt.</li>
                 </>
               )}
             </ul>
