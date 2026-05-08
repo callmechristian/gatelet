@@ -52,7 +52,7 @@ npm run lint
 - Expired gates are purged during gate-related traffic, and any gate with more than 90 days of inactivity is also deleted.
 - Selecting a permanent path in the builder shows a support CTA because those routes skip fixed expiry and can stay live until they hit the 90-day inactivity cutoff.
 - The support page can read Stripe Payment Links from `STRIPE_SUPPORT_ONE_TIME_URL` and `STRIPE_SUPPORT_MONTHLY_URL` at runtime.
-- The `/denied` page can read Gatelet-owned sponsored outbound links from `GATELET_DENIED_PRIMARY_URL`, `GATELET_DENIED_SECONDARY_URL`, and `GATELET_DENIED_TERTIARY_URL`.
+- The `/denied` page can render Google AdSense display slots from `GATELET_ADSENSE_CLIENT_ID`, `GATELET_ADSENSE_DENIED_PRIMARY_SLOT`, and `GATELET_ADSENSE_DENIED_SECONDARY_SLOT`.
 - `POST /api/gates/admin` creates true permanent gates when the request includes `Authorization: Bearer <GATELET_ADMIN_API_KEY>` or `x-gatelet-admin-key: <GATELET_ADMIN_API_KEY>`.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
 - `GATELET_CREATE_RATE_LIMIT_MAX` defaults to `5` successful creates per client.
@@ -93,13 +93,15 @@ Those are Cloudflare's documented test keys for localhost and local Pages develo
 
 With those keys configured, the create-gate page also requires Turnstile before submission.
 
-Optional Gatelet-owned sponsored exits for the built-in `/denied` page:
+Optional Google AdSense config for the built-in `/denied` page:
 
 ```dotenv
-GATELET_DENIED_PRIMARY_URL=https://example.com/sponsor-one
-GATELET_DENIED_SECONDARY_URL=https://example.com/sponsor-two
-GATELET_DENIED_TERTIARY_URL=https://example.com/sponsor-three
+GATELET_ADSENSE_CLIENT_ID=ca-pub-1234567890123456
+GATELET_ADSENSE_DENIED_PRIMARY_SLOT=1234567890
+GATELET_ADSENSE_DENIED_SECONDARY_SLOT=2345678901
 ```
+
+Use standard AdSense display units here. The denied page labels them as advertisements and keeps normal navigation separate from the ad area.
 
 Optional support-page Stripe links in `.dev.vars`:
 

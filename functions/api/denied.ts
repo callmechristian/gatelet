@@ -1,61 +1,53 @@
 import type { GateletEnv } from '../../lib/gates'
 
-type DeniedAdSlot = {
-  ctaLabel: string
-  description: string
-  title: string
-  url: string
+type DeniedAdsenseConfig = {
+  clientId: string | null
+  slotIds: string[]
 }
 
 type DeniedConfigPayload = {
   ok: true
   denied: {
-    slots: DeniedAdSlot[]
+    adsense: DeniedAdsenseConfig
   }
 }
 
-function getConfiguredUrl(value: string | undefined) {
+function getConfiguredClientId(value: string | undefined) {
   const trimmedValue = value?.trim()
 
-  if (!trimmedValue) {
+  if (!trimmedValue || !/^ca-pub-[0-9]+$/.test(trimmedValue)) {
     return null
   }
 
-  try {
-    const url = new URL(trimmedValue)
+  return trimmedValue
+}
 
-    return url.protocol === 'https:' ? url.toString() : null
-  } catch {
+function getConfiguredSlotId(value: string | undefined) {
+  const trimmedValue = value?.trim()
+
+  if (!trimmedValue || !/^\d+$/.test(trimmedValue)) {
     return null
   }
+
+  return trimmedValue
 }
 
 export function onRequestGet(context: { env: GateletEnv }) {
-  const configuredSlots = [
-    {
-      ctaLabel: 'Open featured sponsor',
-      description: 'Primary sponsored exit for failed gate traffic.',
-      title: 'Featured sponsor',
-      url: getConfiguredUrl(context.env.GATELET_DENIED_PRIMARY_URL),
-    },
-    {
-      ctaLabel: 'See another sponsor',
-      description: 'Secondary clickout for visitors who keep browsing.',
-      title: 'Another sponsored route',
-      url: getConfiguredUrl(context.env.GATELET_DENIED_SECONDARY_URL),
-    },
-    {
-      ctaLabel: 'Open one more route',
-      description: 'A third sponsored option for denied traffic.',
-      title: 'One more sponsored exit',
-      url: getConfiguredUrl(context.env.GATELET_DENIED_TERTIARY_URL),
-    },
-  ].filter((slot): slot is DeniedAdSlot => Boolean(slot.url))
+  const clientId = getConfiguredClientId(context.env.GATELET_ADSENSE_CLIENT_ID)
+  const slotIds = clientId
+    ? [
+        getConfiguredSlotId(context.env.GATELET_ADSENSE_DENIED_PRIMARY_SLOT),
+        getConfiguredSlotId(context.env.GATELET_ADSENSE_DENIED_SECONDARY_SLOT),
+      ].filter((slotId): slotId is string => Boolean(slotId))
+    : []
 
   const payload: DeniedConfigPayload = {
     ok: true,
     denied: {
-      slots: configuredSlots,
+      adsense: {
+        clientId,
+        slotIds,
+      },
     },
   }
 

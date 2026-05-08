@@ -73,17 +73,15 @@ type SupportConfigResponse = {
   support: SupportConfig
 }
 
-type DeniedAdSlot = {
-  ctaLabel: string
-  description: string
-  title: string
-  url: string
+type DeniedAdsenseConfig = {
+  clientId: string | null
+  slotIds: string[]
 }
 
 type DeniedConfigResponse = {
   ok: true
   denied: {
-    slots: DeniedAdSlot[]
+    adsense: DeniedAdsenseConfig
   }
 }
 
@@ -103,7 +101,10 @@ type TurnstileApi = {
 
 declare global {
   interface Window {
+    adsbygoogle?: Array<Record<string, unknown>>
+    __gateletAdSenseLoader?: Promise<void>
     turnstile?: TurnstileApi
+    __gateletAdSenseClientId?: string
     __gateletTurnstileLoader?: Promise<TurnstileApi>
   }
 }
@@ -359,6 +360,111 @@ function loadTurnstileApi() {
   })
 
   return window.__gateletTurnstileLoader
+}
+
+function loadAdSenseApi(clientId: string) {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('AdSense only loads in the browser.'))
+  }
+
+  if (window.__gateletAdSenseLoader && window.__gateletAdSenseClientId === clientId) {
+    return window.__gateletAdSenseLoader
+  }
+
+  const scriptSrc =
+    `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(clientId)}`
+
+  const existingScript = document.querySelector<HTMLScriptElement>(
+    'script[data-gatelet-adsense="true"]',
+  )
+
+  window.__gateletAdSenseClientId = clientId
+  window.__gateletAdSenseLoader = new Promise<void>((resolve, reject) => {
+    const handleLoad = () => resolve()
+    const handleError = () => reject(new Error('AdSense failed to load.'))
+
+    if (existingScript) {
+      existingScript.addEventListener('load', handleLoad, { once: true })
+      existingScript.addEventListener('error', handleError, { once: true })
+
+      if (existingScript.dataset.loaded === 'true') {
+        resolve()
+      }
+
+      return
+    }
+
+    const script = document.createElement('script')
+    script.src = scriptSrc
+    script.async = true
+    script.crossOrigin = 'anonymous'
+    script.dataset.gateletAdsense = 'true'
+    script.addEventListener('load', () => {
+      script.dataset.loaded = 'true'
+      handleLoad()
+    }, { once: true })
+    script.addEventListener('error', handleError, { once: true })
+    document.head.appendChild(script)
+  }).catch((error: unknown) => {
+    window.__gateletAdSenseLoader = undefined
+    throw error
+  })
+
+  return window.__gateletAdSenseLoader
+}
+
+function DeniedAdSenseSlot({ clientId, slotId }: { clientId: string; slotId: string }) {
+  const adRef = useRef<HTMLModElement | null>(null)
+  const [adState, setAdState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const adRequestedRef = useRef(false)
+
+  useEffect(() => {
+    let cancelled = false
+
+    void loadAdSenseApi(clientId)
+      .then(() => {
+        if (cancelled || !adRef.current || adRequestedRef.current) {
+          return
+        }
+
+        window.adsbygoogle = window.adsbygoogle ?? []
+
+        try {
+          window.adsbygoogle.push({})
+          adRequestedRef.current = true
+          setAdState('ready')
+        } catch {
+          setAdState('error')
+        }
+      })
+      .catch(() => {
+        if (cancelled) {
+          return
+        }
+
+        setAdState('error')
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [clientId, slotId])
+
+  return (
+    <div className={`denied-ad-shell ${adState === 'error' ? 'denied-ad-shell--error' : ''}`}>
+      <p className="caption">Advertisement</p>
+      <ins
+        ref={adRef}
+        className="adsbygoogle denied-ad-slot"
+        style={{ display: 'block' }}
+        data-ad-client={clientId}
+        data-ad-slot={slotId}
+        data-ad-format="auto"
+        data-full-width-responsive="true"
+      />
+      {adState === 'error' ? <p className="helper">Ad slot unavailable.</p> : null}
+    </div>
+  )
 }
 
 function BuilderPage() {
@@ -1530,7 +1636,10 @@ function FailurePage() {
   const [deniedPageState, setDeniedPageState] = useState<'loading' | 'ready' | 'error'>(
     'loading',
   )
-  const [deniedSlots, setDeniedSlots] = useState<DeniedAdSlot[]>([])
+  const [deniedAdsense, setDeniedAdsense] = useState<DeniedAdsenseConfig>({
+    clientId: null,
+    slotIds: [],
+  })
 
   useEffect(() => {
     let active = true
@@ -1554,7 +1663,7 @@ function FailurePage() {
           return
         }
 
-        setDeniedSlots(payload.denied.slots)
+        setDeniedAdsense(payload.denied.adsense)
         setDeniedPageState('ready')
       } catch {
         if (!active) {
@@ -1572,7 +1681,9 @@ function FailurePage() {
     }
   }, [])
 
-  const hasDeniedSlots = deniedSlots.length > 0
+  const hasAdSenseSlots = Boolean(
+    deniedAdsense.clientId && deniedAdsense.slotIds.length > 0,
+  )
 
   return (
     <div className="screen">
@@ -1589,51 +1700,56 @@ function FailurePage() {
       <main className="card denied-card stack">
         <div className="gate-head">
           <p className="caption">Access denied</p>
-          <h1>Sponsored exits only.</h1>
+          <h1>Access denied.</h1>
         </div>
 
         <p className="support-lede">
-          This gate stayed closed. Failed traffic stays on Gatelet and leaves through sponsored
-          routes from here.
+          This gate stayed closed. This page belongs to Gatelet, not the gate creator.
         </p>
 
-        <p className="helper">Sponsored clicks from this page fund Gatelet, not the gate creator.</p>
+        <p className="helper">
+          If configured, ads may appear below. They are ads, not navigation or unlock actions.
+        </p>
 
         {deniedPageState === 'loading' ? (
-          <div className="placeholder">Loading sponsored exits…</div>
+          <div className="placeholder">Loading page configuration…</div>
         ) : null}
 
-        {deniedPageState === 'ready' && hasDeniedSlots ? (
-          <div className="denied-grid">
-            {deniedSlots.map((slot, index) => (
-              <a
-                key={slot.url}
-                className={`denied-slot ${index === 0 ? 'denied-slot--primary' : ''}`}
-                href={slot.url}
-                target="_blank"
-                rel="noreferrer sponsored"
-              >
-                <span className="caption">Sponsored</span>
-                <h2>{slot.title}</h2>
-                <p>{slot.description}</p>
-                <span className="denied-slot__cta">{slot.ctaLabel}</span>
+        {deniedPageState === 'ready' && hasAdSenseSlots ? (
+          <div className="denied-ads stack">
+            {deniedAdsense.clientId
+              ? deniedAdsense.slotIds.map((slotId) => (
+                  <DeniedAdSenseSlot
+                    key={slotId}
+                    clientId={deniedAdsense.clientId as string}
+                    slotId={slotId}
+                  />
+                ))
+              : null}
+
+            <div className="actions">
+              <a className="button button--ghost" href="/">
+                {homePageCtaLabel}
               </a>
-            ))}
+              <a className="button button--ghost" href="/support">
+                Support Gatelet
+              </a>
+            </div>
           </div>
         ) : null}
 
-        {deniedPageState === 'error' || (deniedPageState === 'ready' && !hasDeniedSlots) ? (
+        {deniedPageState === 'error' || (deniedPageState === 'ready' && !hasAdSenseSlots) ? (
           <div className="denied-fallback stack">
             <p className="notice notice--error">
-              No sponsored exits are configured for /denied yet.
+              Google AdSense is not configured for /denied yet.
             </p>
 
             <div className="actions">
-              <a className="button" href="/support">
-                Support Gatelet
-              </a>
               <a className="button button--ghost" href="/">
                 {homePageCtaLabel}
+              </a>
+              <a className="button button--ghost" href="/support">
+                Support Gatelet
               </a>
             </div>
           </div>
@@ -1641,7 +1757,7 @@ function FailurePage() {
 
         <div className="denied-meta stack">
           <p className="helper">
-            The gate is closed. The clicks here belong to Gatelet.
+            The gate is closed. Nothing on this page unlocks it.
           </p>
         </div>
       </main>

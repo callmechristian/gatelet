@@ -1,0 +1,41 @@
+# Gatelet local dev secrets — copy to .dev.vars and fill in real values.
+# This file is safe to commit. .dev.vars is gitignored.
+#
+# Wrangler reads .dev.vars automatically when running `wrangler pages dev`.
+
+# ── Turnstile ────────────────────────────────────────────────────────────────
+# Use the test keys below during local development; they always pass.
+# Production keys are set via the Cloudflare dashboard (Pages → Settings → Variables).
+TURNSTILE_SITE_KEY=1x00000000000000000000AA
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+
+# ── Denied-page AdSense ──────────────────────────────────────────────────────
+# Google AdSense client and display ad slot IDs rendered on the built-in
+# /denied page. Leave blank to disable ads there.
+GATELET_ADSENSE_CLIENT_ID=
+GATELET_ADSENSE_DENIED_PRIMARY_SLOT=
+GATELET_ADSENSE_DENIED_SECONDARY_SLOT=
+
+# ── Support checkout ─────────────────────────────────────────────────────────
+# Public Stripe Payment Links for the /support page.
+# Configure the Stripe success URL as https://your-domain/support?thanks=1
+# and the cancel URL as https://your-domain/support
+STRIPE_SUPPORT_ONE_TIME_URL=
+STRIPE_SUPPORT_MONTHLY_URL=
+
+# ── Admin-only permanent gate creation ───────────────────────────────────────
+# Bearer token for POST /api/gates/admin. Requests with this token create
+# true permanent gates that bypass normal inactivity cleanup.
+GATELET_ADMIN_API_KEY=
+
+# ── Create rate limit ────────────────────────────────────────────────────────
+# Maximum number of gates a single IP may create within the time window.
+# Defaults: 5 per 60 minutes.
+GATELET_CREATE_RATE_LIMIT_MAX=5
+GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES=60
+
+# ── Failed-unlock rate limit ─────────────────────────────────────────────────
+# Maximum failed unlock attempts per IP before the gate locks them out.
+# Defaults: 8 per 15 minutes.
+GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX=8
+GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=15
