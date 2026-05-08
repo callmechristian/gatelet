@@ -213,16 +213,22 @@ const SUPPORT_PAGE_PATH = '/support'
 const SUPPORT_EMAIL_URL = 'mailto:hello@gatelet.com?subject=Support%20Gatelet'
 const HOME_PAGE_CTA_LABELS = [
   'Gate your own link ->',
+  'Make bots do admin ->',
+  'Put a small hassle in front ->',
   'Start your own gate ->',
-  'Protect your own link ->',
-  'Make your own gate ->',
+  'Add one polite obstacle ->',
+  'Make scrapers work for it ->',
 ] as const
 
 const SUPPORT_GATELET_CTA_LABELS = [
-  'Back bot blockers ->',
-  'Support anti-bot gates ->',
-  'Help block scrapers ->',
-  'Keep AI out ->',
+  'Fund the inconvenience >',
+  'Keep the bots mildly miserable >',
+  'Pay for the boring defenses >',
+  'Sponsor a polite obstacle >',
+  'Keep the goose salaried >',
+  'Finance a little friction >',
+  'Help maintain the paperwork >',
+  'Keep Gatelet professionally difficult >',
 ] as const
 
 const AI_QUESTION_OPTIONS = [
@@ -1895,16 +1901,17 @@ function SupportPage() {
               <h1>Thank you for backing Gatelet.</h1>
 
               <p className="support-lede">
-                Your support helps keep the tool small, useful, and willing to block bad traffic.
+                Your support keeps the tool small, useful, and slightly annoying to the systems
+                that deserve it.
               </p>
 
               <div className="support-thanks stack">
                 <p>
-                  Thank you for helping keep the anti-bot part real instead of ornamental.
+                  Thank you for helping keep the anti-bot part functional instead of decorative.
                 </p>
                 <p>
-                  Thank you for funding the boring infrastructure work so the product does not have
-                  to become one.
+                  Thank you for funding the unglamorous work: uptime, storage, logs, and the
+                  occasional cleanup after someone gets inventive.
                 </p>
               </div>
 
@@ -1917,15 +1924,17 @@ function SupportPage() {
           ) : (
             <>
               <p className="caption">Support Gatelet</p>
-              <h1>Keep Gatelet useful.</h1>
+              <h1>Keep Gatelet mildly inconvenient.</h1>
 
               <p className="support-lede">
-                Gatelet exists to put friction in front of bots, scrapers, and lazy AI ingestion.
+                Gatelet exists to add a justified amount of hassle for bots, scrapers, and lazy AI
+                ingestion.
               </p>
 
               <p>
-                If that helps you, support keeps it online. This is not a funnel. It pays for
-                hosting, storage, bandwidth, and abuse cleanup.
+                If that helps you, support pays for hosting, storage, bandwidth, and the recurring
+                chore of abuse cleanup. Nothing mystical here. It is mostly infrastructure and
+                maintenance, which is another way of saying the useful part.
               </p>
 
               {supportState === 'loading' ? (
@@ -1963,7 +1972,8 @@ function SupportPage() {
 
                   <p className="helper">
                     Support checkout is not configured here yet. Email{' '}
-                    <a href={SUPPORT_EMAIL_URL}>hello@gatelet.com</a> if you still want to help.
+                    <a href={SUPPORT_EMAIL_URL}>hello@gatelet.com</a> if you still want to help
+                    anyway.
                   </p>
 
                   <div className="actions">
@@ -1988,22 +1998,22 @@ function SupportPage() {
 
             <p className="support-note">
               {isThankYouState
-                ? 'Thank you for helping a stubborn little gate stay useful without becoming a sales machine.'
-                : 'A stubborn little gate for keeping bad traffic out.'}
+                ? 'Thank you for helping a stubborn little gate stay useful without discovering growth marketing.'
+                : 'A stubborn little gate for making bad traffic do a bit more work.'}
             </p>
 
             <ul className="support-list">
               {isThankYouState ? (
                 <>
-                  <li>Thank you for backing anti-bot friction.</li>
-                  <li>Thank you for helping keep the ask small and honest.</li>
-                  <li>Thank you for keeping Gatelet blunt.</li>
+                  <li>Keeps the anti-bot part functional.</li>
+                  <li>Pays for the boring but necessary bits.</li>
+                  <li>Lets Gatelet stay small and opinionated.</li>
                 </>
               ) : (
                 <>
                   <li>Funds hosting, storage, and bandwidth.</li>
-                  <li>Keeps abuse cleanup in the product.</li>
-                  <li>Keeps Gatelet small and blunt.</li>
+                  <li>Covers abuse cleanup and maintenance.</li>
+                  <li>Helps Gatelet stay small and unreasonably effective.</li>
                 </>
               )}
             </ul>
