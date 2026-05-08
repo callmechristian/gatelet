@@ -211,6 +211,25 @@ function isHttpUrl(value: string) {
   }
 }
 
+const LOCKED_LINK_PROTOCOL = 'http://'
+
+function normalizeLinkInput(value: string) {
+  return value
+    .trimStart()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^\/+/g, '')
+}
+
+function buildLinkUrl(value: string) {
+  const normalizedValue = normalizeLinkInput(value).trim()
+
+  if (!normalizedValue) {
+    return ''
+  }
+
+  return `${LOCKED_LINK_PROTOCOL}${normalizedValue}`
+}
+
 function formatMode(mode: GateMode) {
   switch (mode) {
     case 'captcha':
@@ -777,7 +796,7 @@ function DeniedAdSenseSlot({ clientId, slotId }: { clientId: string; slotId: str
 
 function BuilderPage() {
   const supportGateletCtaLabel = useSupportGateletCtaLabel()
-  const [linkInputs, setLinkInputs] = useState(['https://example.com/invite'])
+  const [linkInputs, setLinkInputs] = useState(['example.com/invite'])
   const [slug, setSlug] = useState('drop')
   const [mode, setMode] = useState<GateMode>('captcha')
   const [passAction, setPassAction] = useState<PassAction>('reveal')
@@ -807,7 +826,8 @@ function BuilderPage() {
   const createTurnstileContainerRef = useRef<HTMLDivElement | null>(null)
   const createTurnstileWidgetIdRef = useRef<string | null>(null)
 
-  const enteredLinks = getFilledLinks(linkInputs)
+  const enteredLinkInputs = getFilledLinks(linkInputs)
+  const enteredLinks = enteredLinkInputs.map(buildLinkUrl)
   const validLinks = enteredLinks.filter(isHttpUrl)
   const invalidLinks = enteredLinks.filter((entry) => !isHttpUrl(entry))
   const visibleLinks = validLinks.slice(0, MAX_LINKS)
@@ -820,10 +840,10 @@ function BuilderPage() {
   const gateUrl = createdGate?.url ?? draftGateUrl
   const requiresPassword = mode !== 'captcha'
   const requiresSingleLink = passAction === 'redirect'
-  const redirectDisabled = enteredLinks.length > 1
+  const redirectDisabled = enteredLinkInputs.length > 1
   const canAddMoreLinks = linkInputs.length < MAX_LINKS
   const passwordReady = !requiresPassword || password.trim().length >= 4
-  const passActionReady = !requiresSingleLink || enteredLinks.length === 1
+  const passActionReady = !requiresSingleLink || enteredLinkInputs.length === 1
   const createCaptchaRequired = createCaptchaConfigured && createCaptchaSiteKey.length > 0
   const createCaptchaReady = !createCaptchaRequired || createCaptchaToken.trim().length > 0
   const createCaptchaMessage =
@@ -890,7 +910,9 @@ function BuilderPage() {
 
   function handleLinkInputChange(index: number, value: string) {
     updateLinkInputs(
-      linkInputs.map((entry, entryIndex) => (entryIndex === index ? value : entry)),
+      linkInputs.map((entry, entryIndex) =>
+        entryIndex === index ? normalizeLinkInput(value) : entry,
+      ),
     )
   }
 
@@ -1196,13 +1218,24 @@ function BuilderPage() {
               {linkInputs.map((linkInput, index) => (
                 <div key={`link-input-${index}`} className="link-input-row">
                   <div className="field field--grow">
-                    <input
-                      id={`link-${index}`}
-                      type="url"
-                      value={linkInput}
-                      onChange={(event) => handleLinkInputChange(index, event.target.value)}
-                      placeholder={`https://example.com/destination-${index + 1}`}
-                    />
+                    <div className="link-input-control">
+                      <span className="link-input-prefix" aria-hidden="true">
+                        {LOCKED_LINK_PROTOCOL}
+                      </span>
+
+                      <input
+                        id={`link-${index}`}
+                        className="link-input-field"
+                        type="text"
+                        inputMode="url"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={linkInput}
+                        onChange={(event) => handleLinkInputChange(index, event.target.value)}
+                        placeholder={`example.com/destination-${index + 1}`}
+                      />
+                    </div>
                   </div>
 
                   <button
@@ -1228,7 +1261,10 @@ function BuilderPage() {
               </button>
             </div>
 
-            <p className="helper">Up to {MAX_LINKS} destinations.</p>
+            <p className="helper">
+              Type only the destination after {LOCKED_LINK_PROTOCOL}. Up to {MAX_LINKS}{' '}
+              destinations.
+            </p>
           </div>
 
           <div className="row">
@@ -1489,7 +1525,7 @@ function BuilderPage() {
           ) : null}
 
           {invalidLinks.length > 0 ? (
-            <p className="notice notice--error">Invalid URLs present.</p>
+            <p className="notice notice--error">Invalid destinations present.</p>
           ) : null}
 
           {!passwordReady ? (
