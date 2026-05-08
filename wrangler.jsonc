@@ -11,9 +11,9 @@
   "d1_databases": [
     {
       "binding": "GATELET_DB",
-      "database_name": "gatelet-local",
-      "database_id": "00000000-0000-0000-0000-000000000000",
-      "preview_database_id": "gatelet-local"
+      "database_name": "gatelet",
+      "database_id": "75ce3904-bfd0-49dc-9639-586c849021de",
+      "preview_database_id": "gatelet"
     }
   ]
 }
