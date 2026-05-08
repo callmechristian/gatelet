@@ -36,12 +36,10 @@ npm run lint
 ## CI
 
 - GitHub Actions runs `npm run lint`, `npm run test:unit`, and `npm run build` on every push and pull request.
-- Pushes to `main` also auto-deploy through GitHub Actions by calling `wrangler pages deploy`, which works even when the Cloudflare Pages project is not directly linked to GitHub.
-- To enable that deploy job, add GitHub repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, plus a repository variable `CLOUDFLARE_PAGES_PROJECT_NAME`.
-- The Pages project must already exist in Cloudflare, and any production env vars still need to be configured in Cloudflare.
-- The same `main` workflow also runs `wrangler d1 migrations apply GATELET_DB --remote` before deploy, so the API token must have D1 permissions as well as Pages deploy permissions.
-- Before turning that on, replace the placeholder D1 `database_id` in `wrangler.jsonc` with the real production D1 id. The workflow will fail fast if the placeholder value is still present.
-- Because migrations are automatic on `main`, keep production migrations backward-compatible with the currently deployed app during rollout.
+- Production deploys are expected to come from Cloudflare Pages' native GitHub integration instead of GitHub Actions direct uploads.
+- Link the repository to an existing Pages project in Cloudflare, point the production branch at `main`, and set the Pages build command to `npm run build` with build output directory `dist`.
+- Production env vars and the real D1 binding still need to be configured in Cloudflare Pages.
+- Remote D1 migrations are not run by this repo's CI workflow; apply them separately with `npx wrangler d1 migrations apply GATELET_DB --remote` when schema changes are ready for production.
 
 ## Runtime Notes
 
