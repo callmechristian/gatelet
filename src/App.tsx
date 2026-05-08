@@ -364,7 +364,18 @@ async function readApiPayload<T>(response: Response) {
 }
 
 function getApiErrorMessage(payload: ApiError | null, fallback: string) {
-  return payload?.message ?? fallback
+  const message = payload?.message?.trim()
+
+  if (!message) {
+    return fallback
+  }
+
+  const sanitizedMessage = message
+    .replace(/\s*If you are running locally, use [^.]+\./gi, '')
+    .replace(/\s*Add [A-Z0-9_]+ to wrangler\.jsonc\./gi, '')
+    .trim()
+
+  return sanitizedMessage || fallback
 }
 
 function redirectToFailurePage(payload: ApiError | null) {
@@ -777,9 +788,13 @@ function DeniedAdSenseSlot({ clientId, slotId }: { clientId: string; slotId: str
     }
   }, [clientId, slotId])
 
+  if (adState === 'error') {
+    return null
+  }
+
   return (
-    <div className={`denied-ad-shell ${adState === 'error' ? 'denied-ad-shell--error' : ''}`}>
-      <p className="caption">Advertisement</p>
+    <div className="denied-ad-shell">
+      <p className="caption">Sponsored placement</p>
       <ins
         ref={adRef}
         className="adsbygoogle denied-ad-slot"
@@ -789,7 +804,6 @@ function DeniedAdSenseSlot({ clientId, slotId }: { clientId: string; slotId: str
         data-ad-format="auto"
         data-full-width-responsive="true"
       />
-      {adState === 'error' ? <p className="helper">Ad slot unavailable.</p> : null}
     </div>
   )
 }
@@ -1003,7 +1017,7 @@ function BuilderPage() {
           setSlugMessage(
             getApiErrorMessage(
               payload as ApiError | null,
-              'Could not check path. If you are running locally, use npm run dev.',
+              'Could not check path right now. Try again.',
             ),
           )
           return
@@ -1017,7 +1031,7 @@ function BuilderPage() {
         }
 
         setSlugStatus('error')
-        setSlugMessage('Could not check path. If you are running locally, use npm run dev.')
+        setSlugMessage('Could not check path right now. Try again.')
       }
     }, 250)
 
@@ -1145,7 +1159,7 @@ function BuilderPage() {
         setCreateMessage(
           getApiErrorMessage(
             payload as ApiError | null,
-            'Could not create gate. If you are running locally, use npm run dev.',
+            'Could not create gate right now. Please try again.',
           ),
         )
         return
@@ -1164,7 +1178,7 @@ function BuilderPage() {
       }
 
       setCreateState('error')
-      setCreateMessage('Could not create gate. If you are running locally, use npm run dev.')
+      setCreateMessage('Could not create gate right now. Please try again.')
     }
   }
 
@@ -1555,7 +1569,7 @@ function BuilderPage() {
                   ? 'Clipboard unavailable'
                   : createdGate
                     ? 'Stored'
-                    : 'Local draft'}
+                    : 'Draft'}
             </span>
           </div>
         </aside>
@@ -1652,7 +1666,7 @@ function GateRouteShell({ slug }: { slug: string }) {
           setMessage(
             getApiErrorMessage(
               payload as ApiError | null,
-              'Gate unavailable. If you are running locally, use npm run preview:cf.',
+              'Gate unavailable right now.',
             ),
           )
           return
@@ -1666,7 +1680,7 @@ function GateRouteShell({ slug }: { slug: string }) {
         }
 
         setGateState('error')
-        setMessage('Gate unavailable. If you are running locally, use npm run preview:cf.')
+        setMessage('Gate unavailable right now.')
       }
     }
 
@@ -1826,7 +1840,7 @@ function GateRouteShell({ slug }: { slug: string }) {
         resetCaptchaWidget()
       }
 
-      setMessage('Unlock failed. If you are running locally, use npm run preview:cf.')
+      setMessage('Unlock failed. Please try again.')
     }
   }
 
@@ -2022,6 +2036,7 @@ function FailurePage() {
   const hasAdSenseSlots = Boolean(
     deniedAdsense.clientId && deniedAdsense.slotIds.length > 0,
   )
+  const showDeniedAds = deniedPageState === 'ready' && hasAdSenseSlots
 
   return (
     <div className="screen">
@@ -2042,19 +2057,30 @@ function FailurePage() {
         </div>
 
         <p className="support-lede">
-          This gate stayed closed. This page belongs to Gatelet, not the gate creator.
+          Verification failed and this gate stayed closed.
         </p>
 
-        <p className="helper">
-          If configured, ads may appear below. They are ads, not navigation or unlock actions.
+        <p>
+          This page belongs to Gatelet, not the gate owner. It cannot unlock the destination or
+          bypass the gate.
         </p>
 
-        {deniedPageState === 'loading' ? (
-          <div className="placeholder">Loading page configuration…</div>
-        ) : null}
+        <div className="actions">
+          <a className="button button--ghost" href="/">
+            {homePageCtaLabel}
+          </a>
+          <a className="button button--ghost" href="/support">
+            Support Gatelet
+          </a>
+        </div>
 
-        {deniedPageState === 'ready' && hasAdSenseSlots ? (
+        {showDeniedAds ? (
           <div className="denied-ads stack">
+            <p className="caption">Sponsored placements</p>
+            <p className="helper">
+              Any sponsored placements shown here belong to Gatelet and never unlock access.
+            </p>
+
             {deniedAdsense.clientId
               ? deniedAdsense.slotIds.map((slotId) => (
                   <DeniedAdSenseSlot
@@ -2064,38 +2090,15 @@ function FailurePage() {
                   />
                 ))
               : null}
-
-            <div className="actions">
-              <a className="button button--ghost" href="/">
-                {homePageCtaLabel}
-              </a>
-              <a className="button button--ghost" href="/support">
-                Support Gatelet
-              </a>
-            </div>
-          </div>
-        ) : null}
-
-        {deniedPageState === 'error' || (deniedPageState === 'ready' && !hasAdSenseSlots) ? (
-          <div className="denied-fallback stack">
-            <p className="notice notice--error">
-              Google AdSense is not configured for /denied yet.
-            </p>
-
-            <div className="actions">
-              <a className="button button--ghost" href="/">
-                {homePageCtaLabel}
-              </a>
-              <a className="button button--ghost" href="/support">
-                Support Gatelet
-              </a>
-            </div>
           </div>
         ) : null}
 
         <div className="denied-meta stack">
           <p className="helper">
-            The gate is closed. Nothing on this page unlocks it.
+            If you expected access, return to the gate and try again.
+          </p>
+          <p className="helper">
+            Nothing on this page overrides the gate.
           </p>
         </div>
       </main>
