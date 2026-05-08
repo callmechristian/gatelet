@@ -18,6 +18,7 @@ export type GateletDatabase = {
 }
 
 export type GateletEnv = {
+  GATELET_ADMIN_API_KEY?: string
   GATELET_DB?: GateletDatabase
   GATELET_DENIED_PRIMARY_URL?: string
   GATELET_DENIED_SECONDARY_URL?: string
@@ -159,6 +160,22 @@ export function rateLimitResponse(
 
 export function getFailureRedirectUrl(request: Request) {
   return new URL('/denied', request.url).toString()
+}
+
+export function isAdminApiRequestAuthorized(request: Request, env: GateletEnv) {
+  const configuredKey = env.GATELET_ADMIN_API_KEY?.trim() ?? ''
+
+  if (!configuredKey) {
+    return false
+  }
+
+  const authorization = request.headers.get('authorization')?.trim() ?? ''
+
+  if (authorization.startsWith('Bearer ')) {
+    return authorization.slice('Bearer '.length).trim() === configuredKey
+  }
+
+  return request.headers.get('x-gatelet-admin-key')?.trim() === configuredKey
 }
 
 export function normalizeSlug(value: string) {
@@ -350,12 +367,14 @@ export async function deleteExpiredGates(db: GateletDatabase) {
   const expiredOrInactiveGateIdsQuery =
     `SELECT id
      FROM gates
-     WHERE expires_at IS NOT NULL
+     WHERE is_admin_permanent = 0
+       AND expires_at IS NOT NULL
        AND expires_at <= CURRENT_TIMESTAMP
       UNION
       SELECT id
       FROM gates
-      WHERE created_at <= datetime('now', '-${INACTIVE_GATE_CLEANUP_DAYS} days')
+      WHERE is_admin_permanent = 0
+        AND created_at <= datetime('now', '-${INACTIVE_GATE_CLEANUP_DAYS} days')
         AND NOT EXISTS (
           SELECT 1
           FROM access_events

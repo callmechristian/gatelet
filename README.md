@@ -53,6 +53,7 @@ npm run lint
 - Selecting a permanent path in the builder shows a support CTA because those routes skip fixed expiry and can stay live until they hit the 90-day inactivity cutoff.
 - The support page can read Stripe Payment Links from `STRIPE_SUPPORT_ONE_TIME_URL` and `STRIPE_SUPPORT_MONTHLY_URL` at runtime.
 - The `/denied` page can read Gatelet-owned sponsored outbound links from `GATELET_DENIED_PRIMARY_URL`, `GATELET_DENIED_SECONDARY_URL`, and `GATELET_DENIED_TERTIARY_URL`.
+- `POST /api/gates/admin` creates true permanent gates when the request includes `Authorization: Bearer <GATELET_ADMIN_API_KEY>` or `x-gatelet-admin-key: <GATELET_ADMIN_API_KEY>`.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
 - `GATELET_CREATE_RATE_LIMIT_MAX` defaults to `5` successful creates per client.
 - `GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES` defaults to `60`.
@@ -106,6 +107,29 @@ Optional support-page Stripe links in `.dev.vars`:
 STRIPE_SUPPORT_ONE_TIME_URL=https://buy.stripe.com/your-one-time-link
 STRIPE_SUPPORT_MONTHLY_URL=https://buy.stripe.com/your-monthly-link
 ```
+
+Optional admin-only permanent gate creation key in `.dev.vars`:
+
+```dotenv
+GATELET_ADMIN_API_KEY=replace-with-a-long-random-secret
+```
+
+With that configured, you can create a true permanent gate without using the UI:
+
+```bash
+curl -X POST http://127.0.0.1:8788/api/gates/admin \
+	-H "Authorization: Bearer $GATELET_ADMIN_API_KEY" \
+	-H "Content-Type: application/json" \
+	-d '{
+		"slug": "evergreen",
+		"mode": "password",
+		"passAction": "reveal",
+		"password": "replace-me",
+		"links": ["https://example.com/forever"]
+	}'
+```
+
+Admin-created gates bypass the normal 90-day inactivity cleanup and always store `expiresAt` as `null`.
 
 Configure the Stripe Payment Link success URL as `https://your-domain/support?thanks=1` and the cancel URL as `https://your-domain/support` so Gatelet can return to a quiet thank-you state after checkout.
 
