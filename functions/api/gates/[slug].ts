@@ -2,12 +2,14 @@ import {
   deleteExpiredGates,
   errorResponse,
   findGateBySlug,
+  getFailureRedirectUrl,
   normalizeSlug,
   type GateletEnv,
 } from '../../../lib/gates'
 
 export async function onRequestGet(context: {
   env: GateletEnv
+  request: Request
   params: {
     slug?: string | string[]
   }
@@ -44,6 +46,7 @@ export async function onRequestGet(context: {
   const captchaConfigured = requiresCaptcha
     ? Boolean(context.env.TURNSTILE_SECRET_KEY?.trim() && turnstileSiteKey)
     : false
+  const failureRedirectUrl = getFailureRedirectUrl(context.request)
 
   return Response.json({
     ok: true,
@@ -56,6 +59,7 @@ export async function onRequestGet(context: {
       requiresCaptcha,
       captchaConfigured,
       captchaSiteKey: captchaConfigured ? turnstileSiteKey : null,
+      failureRedirectUrl,
     },
   })
 }

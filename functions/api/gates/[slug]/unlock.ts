@@ -9,6 +9,7 @@ import {
   normalizeSlug,
   readJsonBody,
   rateLimitResponse,
+  shouldRedirectAfterFailedVerification,
   verifyPassword,
   verifyTurnstile,
   type GateletEnv,
@@ -53,7 +54,7 @@ export async function onRequestPost(context: {
     return errorResponse(404, 'gate_not_found', 'Gate not found.')
   }
 
-  const failureRedirectUrl = getFailureRedirectUrl(context.request, context.env)
+  const failureRedirectUrl = getFailureRedirectUrl(context.request)
   const failedUnlockRateLimit = await checkFailedUnlockRateLimit(
     db,
     gate.id,
@@ -62,10 +63,16 @@ export async function onRequestPost(context: {
   )
 
   if (failedUnlockRateLimit.limited) {
+    const shouldRedirect = await shouldRedirectAfterFailedVerification(
+      db,
+      gate.id,
+      context.request,
+    )
+
     return rateLimitResponse(
       'Too many failed attempts for this gate. Try again later.',
       failedUnlockRateLimit.retryAfterSeconds,
-      failureRedirectUrl,
+      shouldRedirect ? failureRedirectUrl : undefined,
     )
   }
 
@@ -101,11 +108,16 @@ export async function onRequestPost(context: {
 
     if (!captchaValid) {
       await logAccessEvent(db, gate.id, 'fail', context.request)
+      const shouldRedirect = await shouldRedirectAfterFailedVerification(
+        db,
+        gate.id,
+        context.request,
+      )
       return errorResponse(
         401,
         'captcha_invalid',
         'CAPTCHA verification failed.',
-        failureRedirectUrl,
+        shouldRedirect ? failureRedirectUrl : undefined,
       )
     }
   }
@@ -116,11 +128,16 @@ export async function onRequestPost(context: {
 
     if (!passwordValid) {
       await logAccessEvent(db, gate.id, 'fail', context.request)
+      const shouldRedirect = await shouldRedirectAfterFailedVerification(
+        db,
+        gate.id,
+        context.request,
+      )
       return errorResponse(
         401,
         'invalid_password',
         'Invalid password.',
-        failureRedirectUrl,
+        shouldRedirect ? failureRedirectUrl : undefined,
       )
     }
   }

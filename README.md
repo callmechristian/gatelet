@@ -16,6 +16,7 @@ npm install
 npm run dev
 npm run dev:client
 npm run build
+npm run test:unit
 npm run db:migrate:local
 npm run preview
 npm run preview:cf
@@ -32,12 +33,16 @@ npm run lint
 - `public/_redirects` keeps slug routes on the SPA while preserving API routes.
 - `wrangler.jsonc` is the Cloudflare Pages source of truth for local and deployed configuration.
 
+## CI
+
+- GitHub Actions runs `npm run lint`, `npm run test:unit`, and `npm run build` on every push and pull request.
+
 ## Runtime Notes
 
 - The gate APIs expect a D1 binding named `GATELET_DB`.
 - Local Pages development is prewired to a persisted local D1 database named `gatelet-local`.
 - Replace the synthetic D1 `database_id` in `wrangler.jsonc` with a real D1 database before deploying.
-- Failed challenge attempts redirect to `FAILURE_REDIRECT_URL` when configured, otherwise they fall back to `/denied`.
+- Failed challenge attempts always land on Gatelet's built-in `/denied` page.
 - CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
 - The create-gate page and CAPTCHA-based public gates now render Turnstile when both keys are available.
@@ -47,6 +52,7 @@ npm run lint
 - Expired gates are purged during gate-related traffic, and any gate with more than 90 days of inactivity is also deleted.
 - Selecting a permanent path in the builder shows a support CTA because those routes skip fixed expiry and can stay live until they hit the 90-day inactivity cutoff.
 - The support page can read Stripe Payment Links from `STRIPE_SUPPORT_ONE_TIME_URL` and `STRIPE_SUPPORT_MONTHLY_URL` at runtime.
+- The `/denied` page can read Gatelet-owned sponsored outbound links from `GATELET_DENIED_PRIMARY_URL`, `GATELET_DENIED_SECONDARY_URL`, and `GATELET_DENIED_TERTIARY_URL`.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
 - `GATELET_CREATE_RATE_LIMIT_MAX` defaults to `5` successful creates per client.
 - `GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES` defaults to `60`.
@@ -86,7 +92,13 @@ Those are Cloudflare's documented test keys for localhost and local Pages develo
 
 With those keys configured, the create-gate page also requires Turnstile before submission.
 
-You can also add `FAILURE_REDIRECT_URL` to `.dev.vars` to send failed unlock attempts to an external ad page instead of the built-in fallback route.
+Optional Gatelet-owned sponsored exits for the built-in `/denied` page:
+
+```dotenv
+GATELET_DENIED_PRIMARY_URL=https://example.com/sponsor-one
+GATELET_DENIED_SECONDARY_URL=https://example.com/sponsor-two
+GATELET_DENIED_TERTIARY_URL=https://example.com/sponsor-three
+```
 
 Optional support-page Stripe links in `.dev.vars`:
 
@@ -137,15 +149,7 @@ $env:GATELET_SMOKE_BASE_URL='http://127.0.0.1:8788'
 npm run smoke:prodlike
 ```
 
-By default, the runner asserts that failed unlock attempts return the built-in `/denied` fallback URL.
-
-To cover the failed-access redirect path as well, add `FAILURE_REDIRECT_URL` to `.dev.vars`, restart the preview, and pass the same URL to the runner:
-
-```powershell
-$env:GATELET_SMOKE_BASE_URL='http://127.0.0.1:8788'
-$env:GATELET_SMOKE_EXPECTED_FAILURE_REDIRECT_URL='https://example.com/failed-ad'
-npm run smoke:prodlike
-```
+The runner asserts that failed unlock attempts return the built-in `/denied` URL.
 
 If you prefer direct flags instead of environment variables, run `node scripts/smoke-production-like.mjs --base-url <url>`.
 
@@ -156,7 +160,7 @@ What the automated smoke runner verifies:
 - a unique slug reports as available before create
 - a password reveal gate can be created and fetched back via public metadata
 - the same slug is rejected on duplicate create
-- a wrong password returns the expected failed-access redirect URL
+- a wrong password returns the built-in `/denied` redirect URL
 - a correct password reveals the stored links
 - a redirect gate returns `redirectUrl` on successful unlock
 
@@ -164,7 +168,7 @@ Manual browser checklist before deploy:
 
 1. Create a reveal gate in the UI with a unique slug and two destination links.
 2. Open the returned public URL in a fresh tab and confirm the challenge UI matches the chosen gate mode.
-3. Submit an incorrect password and confirm the browser lands on the configured failed-access destination, or on `/denied` if no redirect is configured.
+3. Submit an incorrect password and confirm the browser lands on Gatelet's built-in `/denied` page.
 4. Retry with the correct password and confirm the reveal gate shows the stored links in order.
 5. Create a second gate with immediate redirect enabled and one destination link, then confirm successful unlock navigates straight to that target.
 6. Return to the builder, reuse the first slug, and confirm the availability message and create request both reject it.

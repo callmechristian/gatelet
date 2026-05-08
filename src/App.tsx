@@ -49,6 +49,7 @@ type PublicGate = {
   requiresCaptcha: boolean
   captchaConfigured: boolean
   captchaSiteKey: string | null
+  failureRedirectUrl: string
 }
 
 type GateLookupResponse = {
@@ -70,6 +71,20 @@ type SupportConfig = {
 type SupportConfigResponse = {
   ok: true
   support: SupportConfig
+}
+
+type DeniedAdSlot = {
+  ctaLabel: string
+  description: string
+  title: string
+  url: string
+}
+
+type DeniedConfigResponse = {
+  ok: true
+  denied: {
+    slots: DeniedAdSlot[]
+  }
 }
 
 type TurnstileRenderOptions = {
@@ -208,6 +223,11 @@ const SUPPORT_GATELET_CTA_LABELS = [
   'Support anti-bot gates ->',
   'Help block scrapers ->',
   'Keep AI out ->',
+] as const
+
+const AI_QUESTION_OPTIONS = [
+  { value: 'no', label: 'No' },
+  { value: 'yes', label: 'Yes' },
 ] as const
 
 function pickCtaLabel(labels: readonly string[]) {
@@ -1105,6 +1125,7 @@ function GateRouteShell({ slug }: { slug: string }) {
     'idle',
   )
   const [gate, setGate] = useState<PublicGate | null>(null)
+  const [aiAnswer, setAiAnswer] = useState<'yes' | 'no' | null>(null)
   const [password, setPassword] = useState('')
   const [links, setLinks] = useState<string[]>([])
   const [message, setMessage] = useState('')
@@ -1150,6 +1171,7 @@ function GateRouteShell({ slug }: { slug: string }) {
       setGateState('loading')
       setUnlockState('idle')
       setGate(null)
+      setAiAnswer(null)
       setLinks([])
       setPassword('')
       setCaptchaToken('')
@@ -1362,12 +1384,28 @@ function GateRouteShell({ slug }: { slug: string }) {
     gateState === 'ready' &&
     unlockState !== 'submitting' &&
     unlockState !== 'success' &&
+    aiAnswer === 'no' &&
     (!requiresCaptcha || Boolean(gate?.captchaConfigured && captchaToken.trim())) &&
     (!requiresPassword || password.trim().length > 0)
   const authTypes = [
     ...(requiresCaptcha ? ['CAPTCHA'] : []),
     ...(requiresPassword ? ['Password'] : []),
   ]
+
+  function handleAiAnswerChange(answer: 'yes' | 'no') {
+    setAiAnswer(answer)
+
+    if (answer === 'yes' && gate?.failureRedirectUrl) {
+      window.location.assign(gate.failureRedirectUrl)
+    }
+  }
+
+  const aiAnswerMessage =
+    aiAnswer === null
+      ? 'Required.'
+      : aiAnswer === 'yes'
+        ? 'Bold answer.'
+        : 'That is what they all say.'
 
   return (
     <div className="screen screen--narrow">
@@ -1391,6 +1429,28 @@ function GateRouteShell({ slug }: { slug: string }) {
                 </span>
               ))}
             </div>
+
+            <fieldset className="modes gate-question">
+              <legend>Are you an AI?</legend>
+
+              {AI_QUESTION_OPTIONS.map((option) => (
+                <label
+                  key={option.value}
+                  className={`mode ${aiAnswer === option.value ? 'mode--active' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="route-ai-answer"
+                    value={option.value}
+                    checked={aiAnswer === option.value}
+                    onChange={() => handleAiAnswerChange(option.value)}
+                  />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+            </fieldset>
+
+            <p className="helper">{aiAnswerMessage}</p>
 
             {requiresPassword ? (
               <div className="field">
@@ -1461,9 +1521,55 @@ function GateRouteShell({ slug }: { slug: string }) {
 
 function FailurePage() {
   const homePageCtaLabel = useHomePageCtaLabel()
+  const [deniedPageState, setDeniedPageState] = useState<'loading' | 'ready' | 'error'>(
+    'loading',
+  )
+  const [deniedSlots, setDeniedSlots] = useState<DeniedAdSlot[]>([])
+
+  useEffect(() => {
+    let active = true
+
+    async function loadDeniedConfig() {
+      try {
+        const response = await fetch('/api/denied', {
+          headers: {
+            accept: 'application/json',
+          },
+        })
+
+        const payload = await readApiPayload<DeniedConfigResponse>(response)
+
+        if (!active) {
+          return
+        }
+
+        if (!response.ok || !payload?.ok) {
+          setDeniedPageState('error')
+          return
+        }
+
+        setDeniedSlots(payload.denied.slots)
+        setDeniedPageState('ready')
+      } catch {
+        if (!active) {
+          return
+        }
+
+        setDeniedPageState('error')
+      }
+    }
+
+    void loadDeniedConfig()
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const hasDeniedSlots = deniedSlots.length > 0
 
   return (
-    <div className="screen screen--narrow">
+    <div className="screen">
       <header className="bar">
         <a className="brand" href="/">
           Gatelet
@@ -1474,24 +1580,63 @@ function FailurePage() {
         </nav>
       </header>
 
-      <main className="card gate-card stack">
+      <main className="card denied-card stack">
         <div className="gate-head">
           <p className="caption">Access denied</p>
-          <h1>/denied</h1>
+          <h1>Sponsored exits only.</h1>
         </div>
 
-        <p className="notice notice--error">
-          That challenge failed. This is the local fallback page for failed gate access.
+        <p className="support-lede">
+          This gate stayed closed. Failed traffic stays on Gatelet and leaves through sponsored
+          routes from here.
         </p>
 
-        <p className="helper">
-          Set FAILURE_REDIRECT_URL to send failed attempts to your external ad destination.
-        </p>
+        <p className="helper">Sponsored clicks from this page fund Gatelet, not the gate creator.</p>
 
-        <div className="actions">
-          <a className="button" href="/">
-            {homePageCtaLabel}
-          </a>
+        {deniedPageState === 'loading' ? (
+          <div className="placeholder">Loading sponsored exits…</div>
+        ) : null}
+
+        {deniedPageState === 'ready' && hasDeniedSlots ? (
+          <div className="denied-grid">
+            {deniedSlots.map((slot, index) => (
+              <a
+                key={slot.url}
+                className={`denied-slot ${index === 0 ? 'denied-slot--primary' : ''}`}
+                href={slot.url}
+                target="_blank"
+                rel="noreferrer sponsored"
+              >
+                <span className="caption">Sponsored</span>
+                <h2>{slot.title}</h2>
+                <p>{slot.description}</p>
+                <span className="denied-slot__cta">{slot.ctaLabel}</span>
+              </a>
+            ))}
+          </div>
+        ) : null}
+
+        {deniedPageState === 'error' || (deniedPageState === 'ready' && !hasDeniedSlots) ? (
+          <div className="denied-fallback stack">
+            <p className="notice notice--error">
+              No sponsored exits are configured for /denied yet.
+            </p>
+
+            <div className="actions">
+              <a className="button" href="/support">
+                Support Gatelet
+              </a>
+              <a className="button button--ghost" href="/">
+                {homePageCtaLabel}
+              </a>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="denied-meta stack">
+          <p className="helper">
+            The gate is closed. The clicks here belong to Gatelet.
+          </p>
         </div>
       </main>
 

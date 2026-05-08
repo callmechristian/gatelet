@@ -19,7 +19,9 @@ export type GateletDatabase = {
 
 export type GateletEnv = {
   GATELET_DB?: GateletDatabase
-  FAILURE_REDIRECT_URL?: string
+  GATELET_DENIED_PRIMARY_URL?: string
+  GATELET_DENIED_SECONDARY_URL?: string
+  GATELET_DENIED_TERTIARY_URL?: string
   GATELET_CREATE_RATE_LIMIT_MAX?: string
   GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
@@ -54,6 +56,10 @@ type GateLinkRow = {
 
 type CountRow = {
   total: number | string
+}
+
+type EventTypeRow = {
+  event_type: EventType
 }
 
 type TurnstileVerifyResponse = {
@@ -93,6 +99,7 @@ const DEFAULT_CREATE_RATE_LIMIT_MAX = 5
 const DEFAULT_CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX = 8
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
+const FAILURE_REDIRECT_CONSECUTIVE_THRESHOLD = 3
 const DEFAULT_RETENTION_DAYS = 30
 const PERMANENT_RETENTION_VALUE = 'permanent'
 const INACTIVE_GATE_CLEANUP_DAYS = 90
@@ -150,17 +157,7 @@ export function rateLimitResponse(
   })
 }
 
-export function getFailureRedirectUrl(request: Request, env: GateletEnv) {
-  const configuredUrl = env.FAILURE_REDIRECT_URL?.trim()
-
-  if (configuredUrl) {
-    try {
-      return new URL(configuredUrl, request.url).toString()
-    } catch {
-      // Fall back to the built-in page when the configured value is invalid.
-    }
-  }
-
+export function getFailureRedirectUrl(request: Request) {
   return new URL('/denied', request.url).toString()
 }
 
@@ -544,6 +541,37 @@ export async function checkFailedUnlockRateLimit(
     limited: count >= settings.failedUnlockMax,
     retryAfterSeconds: settings.failedUnlockWindowMinutes * 60,
   }
+}
+
+export async function shouldRedirectAfterFailedVerification(
+  db: GateletDatabase,
+  gateId: string,
+  request: Request,
+) {
+  const fingerprintHash = await getRequestFingerprintHash(request)
+
+  if (!fingerprintHash) {
+    return false
+  }
+
+  const result = await db
+    .prepare(
+      `SELECT event_type
+       FROM access_events
+       WHERE gate_id = ?
+         AND ip_hash = ?
+         AND event_type IN ('fail', 'pass', 'reveal')
+       ORDER BY datetime(created_at) DESC, rowid DESC
+       LIMIT ?`,
+    )
+    .bind(gateId, fingerprintHash, FAILURE_REDIRECT_CONSECUTIVE_THRESHOLD)
+    .all<EventTypeRow>()
+
+  if (result.results.length < FAILURE_REDIRECT_CONSECUTIVE_THRESHOLD) {
+    return false
+  }
+
+  return result.results.every((row) => row.event_type === 'fail')
 }
 
 function isHttpUrl(value: string) {

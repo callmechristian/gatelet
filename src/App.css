@@ -438,6 +438,107 @@
   min-height: 360px;
 }
 
+.denied-card {
+  gap: 20px;
+  padding: 30px 32px;
+}
+
+.denied-card h1 {
+  margin: 0;
+  max-width: 11ch;
+  font-size: clamp(2.2rem, 7vw, 4.2rem);
+  line-height: 0.94;
+  letter-spacing: -0.06em;
+}
+
+.denied-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.denied-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 220px;
+  border: 1px solid var(--line-strong);
+  border-radius: 28px;
+  background: linear-gradient(180deg, rgba(255, 251, 244, 0.96) 0%, rgba(245, 236, 223, 0.94) 100%);
+  color: var(--ink);
+  padding: 20px;
+  text-decoration: none;
+  box-shadow: 0 18px 36px rgba(23, 17, 13, 0.08);
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.denied-slot:hover {
+  transform: translateY(-2px);
+  border-color: rgba(23, 77, 60, 0.38);
+  box-shadow: 0 24px 42px rgba(23, 17, 13, 0.12);
+}
+
+.denied-slot--primary {
+  grid-column: span 2;
+}
+
+.denied-slot h2,
+.denied-slot p,
+.denied-slot__cta {
+  margin: 0;
+}
+
+.denied-slot h2 {
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+
+.denied-slot p {
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.denied-slot__cta {
+  margin-top: auto;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--signal);
+}
+
+.denied-fallback,
+.denied-meta {
+  gap: 12px;
+}
+
+.denied-meta {
+  padding-top: 4px;
+  border-top: 1px solid rgba(141, 116, 87, 0.22);
+}
+
+.gate-question {
+  gap: 12px;
+}
+
+.gate-question legend {
+  margin-bottom: 0;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.gate-question .mode {
+  min-width: 92px;
+}
+
 .gate-head h1 {
   font-family: var(--mono);
   font-size: clamp(2.1rem, 6vw, 3.4rem);
@@ -502,8 +603,13 @@
 
 @media (max-width: 900px) {
   .layout,
-  .summary-grid {
+  .summary-grid,
+  .denied-grid {
     grid-template-columns: 1fr;
+  }
+
+  .denied-slot--primary {
+    grid-column: auto;
   }
 
   .card--aside {
