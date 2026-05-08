@@ -3,8 +3,6 @@ import { randomBytes } from 'node:crypto'
 const DEFAULT_BASE_URL = process.env.GATELET_SMOKE_BASE_URL?.trim() || 'http://127.0.0.1:8788'
 const DEFAULT_CREATE_CAPTCHA_TOKEN =
   process.env.GATELET_SMOKE_CREATE_CAPTCHA_TOKEN?.trim() || 'XXXX.DUMMY.TOKEN.XXXX'
-const DEFAULT_EXPECTED_FAILURE_REDIRECT_URL =
-  process.env.GATELET_SMOKE_EXPECTED_FAILURE_REDIRECT_URL?.trim() || ''
 const REQUEST_TIMEOUT_MS = 15000
 const SMOKE_USER_AGENT_PREFIX = 'gatelet-smoke-runner/'
 
@@ -18,13 +16,11 @@ Options:
   --base-url <url>                         Base URL for the Gatelet app.
                                           Default: ${DEFAULT_BASE_URL}
   --create-captcha-token <token>          Turnstile token to use when create-page CAPTCHA is enabled.
-  --expected-failure-redirect-url <url>   Assert the failed unlock response returns this URL.
   --help                                   Show this help message.
 
 Environment variables:
   GATELET_SMOKE_BASE_URL
   GATELET_SMOKE_CREATE_CAPTCHA_TOKEN
-  GATELET_SMOKE_EXPECTED_FAILURE_REDIRECT_URL
 `)
 }
 
@@ -32,7 +28,6 @@ function parseArgs(argv) {
   const options = {
     baseUrl: DEFAULT_BASE_URL,
     createCaptchaToken: DEFAULT_CREATE_CAPTCHA_TOKEN,
-    expectedFailureRedirectUrl: DEFAULT_EXPECTED_FAILURE_REDIRECT_URL,
   }
   const positionals = []
 
@@ -46,12 +41,6 @@ function parseArgs(argv) {
 
     if (argument === '--base-url') {
       options.baseUrl = argv[index + 1]?.trim() || ''
-      index += 1
-      continue
-    }
-
-    if (argument === '--expected-failure-redirect-url') {
-      options.expectedFailureRedirectUrl = argv[index + 1]?.trim() || ''
       index += 1
       continue
     }
@@ -70,16 +59,12 @@ function parseArgs(argv) {
     throw new Error(`Unknown argument: ${argument}`)
   }
 
-  if (positionals.length > 2) {
-    throw new Error(`Unknown argument: ${positionals[2]}`)
+  if (positionals.length > 1) {
+    throw new Error(`Unknown argument: ${positionals[1]}`)
   }
 
   if (positionals[0]) {
     options.baseUrl = positionals[0]
-  }
-
-  if (positionals[1]) {
-    options.expectedFailureRedirectUrl = positionals[1]
   }
 
   return options
@@ -234,6 +219,15 @@ async function unlockGate(baseUrl, slug, body, requestHeaders, expectedStatus) {
   return payload
 }
 
+function assertFailedUnlock(payload, slug, label, expectedRedirectUrl) {
+  ensure(payload.ok === false, `${label} for ${slug}: expected ok=false.`)
+  ensure(payload.error === 'invalid_password', `${label} for ${slug}: expected invalid_password.`)
+  ensure(
+    payload.redirectUrl === expectedRedirectUrl,
+    `${label} for ${slug}: expected redirectUrl=${String(expectedRedirectUrl)}, received ${String(payload.redirectUrl)}.`,
+  )
+}
+
 function logStep(message) {
   console.log(`- ${message}`)
 }
@@ -251,9 +245,7 @@ async function main() {
     'user-agent': `${SMOKE_USER_AGENT_PREFIX}${createRunId()}`,
   }
   const createCaptchaToken = options.createCaptchaToken
-  const expectedFailureRedirectUrl = options.expectedFailureRedirectUrl
-    ? new URL(options.expectedFailureRedirectUrl).toString()
-    : joinUrl(baseUrl, '/denied')
+  const failureRedirectUrl = joinUrl(baseUrl, '/denied')
   const sharedPassword = 'smoke-password-123'
   const wrongPassword = 'wrong-password-123'
   const revealSlug = createSmokeSlug('smoke-reveal')
@@ -322,24 +314,33 @@ async function main() {
     `Duplicate create for ${revealSlug}: expected slug_unavailable.`,
   )
 
-  logStep(`Verifying failed unlock response for ${revealSlug}`)
-  const failedUnlock = await unlockGate(
+  logStep(`Verifying failed unlock responses stay local until the third miss for ${revealSlug}`)
+  const firstFailedUnlock = await unlockGate(
     baseUrl,
     revealSlug,
     { password: wrongPassword },
     requestHeaders,
     401,
   )
-  ensure(failedUnlock.ok === false, `Failed unlock for ${revealSlug}: expected ok=false.`)
-  ensure(
-    failedUnlock.error === 'invalid_password',
-    `Failed unlock for ${revealSlug}: expected invalid_password.`,
-  )
+  assertFailedUnlock(firstFailedUnlock, revealSlug, 'First failed unlock', undefined)
 
-  ensure(
-    failedUnlock.redirectUrl === expectedFailureRedirectUrl,
-    `Failed unlock for ${revealSlug}: expected redirectUrl=${expectedFailureRedirectUrl}, received ${String(failedUnlock.redirectUrl)}.`,
+  const secondFailedUnlock = await unlockGate(
+    baseUrl,
+    revealSlug,
+    { password: wrongPassword },
+    requestHeaders,
+    401,
   )
+  assertFailedUnlock(secondFailedUnlock, revealSlug, 'Second failed unlock', undefined)
+
+  const thirdFailedUnlock = await unlockGate(
+    baseUrl,
+    revealSlug,
+    { password: wrongPassword },
+    requestHeaders,
+    401,
+  )
+  assertFailedUnlock(thirdFailedUnlock, revealSlug, 'Third failed unlock', failureRedirectUrl)
 
   logStep(`Verifying successful reveal unlock for ${revealSlug}`)
   const revealedLinks = await unlockGate(
@@ -355,6 +356,16 @@ async function main() {
     JSON.stringify(revealedLinks.links) === JSON.stringify(revealLinks),
     `Successful unlock for ${revealSlug}: links mismatch.`,
   )
+
+  logStep(`Verifying a successful unlock resets the failure streak for ${revealSlug}`)
+  const failedAfterReset = await unlockGate(
+    baseUrl,
+    revealSlug,
+    { password: wrongPassword },
+    requestHeaders,
+    401,
+  )
+  assertFailedUnlock(failedAfterReset, revealSlug, 'Failed unlock after successful reset', undefined)
 
   logStep(`Creating redirect gate ${redirectSlug}`)
   const createdRedirect = await createGate(baseUrl, createGateRequestBody({

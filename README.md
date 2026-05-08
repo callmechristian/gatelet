@@ -42,7 +42,7 @@ npm run lint
 - The gate APIs expect a D1 binding named `GATELET_DB`.
 - Local Pages development is prewired to a persisted local D1 database named `gatelet-local`.
 - Replace the synthetic D1 `database_id` in `wrangler.jsonc` with a real D1 database before deploying.
-- Failed challenge attempts always land on Gatelet's built-in `/denied` page.
+- Failed unlocks only redirect to Gatelet's built-in `/denied` page after 3 consecutive failed verifications for the same gate and requester.
 - CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
 - The create-gate page and CAPTCHA-based public gates now render Turnstile when both keys are available.
@@ -149,7 +149,7 @@ $env:GATELET_SMOKE_BASE_URL='http://127.0.0.1:8788'
 npm run smoke:prodlike
 ```
 
-The runner asserts that failed unlock attempts return the built-in `/denied` URL.
+The runner asserts that the first two consecutive failed unlock attempts stay on the gate, the third returns the built-in `/denied` URL, and a successful unlock resets the streak.
 
 If you prefer direct flags instead of environment variables, run `node scripts/smoke-production-like.mjs --base-url <url>`.
 
@@ -160,18 +160,21 @@ What the automated smoke runner verifies:
 - a unique slug reports as available before create
 - a password reveal gate can be created and fetched back via public metadata
 - the same slug is rejected on duplicate create
-- a wrong password returns the built-in `/denied` redirect URL
-- a correct password reveals the stored links
+- the first two wrong passwords stay on the gate without a redirect
+- the third consecutive wrong password returns the built-in `/denied` redirect URL
+- a correct password reveals the stored links and resets the failure streak
 - a redirect gate returns `redirectUrl` on successful unlock
 
 Manual browser checklist before deploy:
 
 1. Create a reveal gate in the UI with a unique slug and two destination links.
 2. Open the returned public URL in a fresh tab and confirm the challenge UI matches the chosen gate mode.
-3. Submit an incorrect password and confirm the browser lands on Gatelet's built-in `/denied` page.
-4. Retry with the correct password and confirm the reveal gate shows the stored links in order.
-5. Create a second gate with immediate redirect enabled and one destination link, then confirm successful unlock navigates straight to that target.
-6. Return to the builder, reuse the first slug, and confirm the availability message and create request both reject it.
+3. Submit an incorrect password twice and confirm the gate stays in place with an error message.
+4. Submit the wrong password a third consecutive time and confirm the browser lands on Gatelet's built-in `/denied` page.
+5. Retry with the correct password and confirm the reveal gate shows the stored links in order.
+6. Submit one more wrong password and confirm the gate stays in place again, showing the failure streak reset.
+7. Create a second gate with immediate redirect enabled and one destination link, then confirm successful unlock navigates straight to that target.
+8. Return to the builder, reuse the first slug, and confirm the availability message and create request both reject it.
 
 When you have a non-production Cloudflare preview deployment, rerun the same smoke command against that preview URL instead of localhost.
 
