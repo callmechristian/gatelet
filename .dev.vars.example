@@ -17,11 +17,17 @@ GATELET_ADSENSE_DENIED_PRIMARY_SLOT=
 GATELET_ADSENSE_DENIED_SECONDARY_SLOT=
 
 # ── Support checkout ─────────────────────────────────────────────────────────
-# Public Stripe Payment Links for the /support page.
-# Configure the Stripe success URL as https://your-domain/support?thanks=1
-# and the cancel URL as https://your-domain/support
-STRIPE_SUPPORT_ONE_TIME_URL=
-STRIPE_SUPPORT_MONTHLY_URL=
+# Embedded Stripe Checkout for the /support page.
+# Create one one-time Price and one recurring monthly Price in Stripe, then
+# paste the publishable key, secret key, and Price IDs here.
+# The optional monthly cost target powers the live funding meter on /support.
+# Cost is in the smallest currency unit, so 7900 means $79.00 when currency is usd.
+STRIPE_PUBLISHABLE_KEY=
+STRIPE_SECRET_KEY=
+STRIPE_SUPPORT_ONE_TIME_PRICE_ID=
+STRIPE_SUPPORT_MONTHLY_PRICE_ID=
+GATELET_SUPPORT_MONTHLY_COST_CENTS=
+GATELET_SUPPORT_CURRENCY=usd
 
 # ── Admin-only permanent gate creation ───────────────────────────────────────
 # Bearer token for POST /api/gates/admin. Requests with this token create

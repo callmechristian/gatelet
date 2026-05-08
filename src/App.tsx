@@ -63,14 +63,43 @@ type GateUnlockResponse = {
   redirectUrl?: string
 }
 
+type SupportCoverage = {
+  monthLabel: string
+  currency: string
+  monthlyCostCents: number
+  raisedCents: number
+  remainingCents: number
+  surplusCents: number
+  oneTimeCents: number
+  monthlyCents: number
+  oneTimeTransactions: number
+  monthlyTransactions: number
+  totalTransactions: number
+  coverageRatio: number
+  coveragePercent: number
+  inTheRed: boolean
+}
+
 type SupportConfig = {
-  monthlyUrl: string | null
-  oneTimeUrl: string | null
+  coverage: SupportCoverage | null
+  publishableKey: string | null
+  monthlyAvailable: boolean
+  oneTimeAvailable: boolean
 }
 
 type SupportConfigResponse = {
   ok: true
   support: SupportConfig
+}
+
+type SupportCheckoutMode = 'monthly' | 'one_time'
+
+type SupportCheckoutResponse = {
+  ok: true
+  checkout: {
+    clientSecret: string
+    mode: SupportCheckoutMode
+  }
 }
 
 type DeniedAdsenseConfig = {
@@ -99,10 +128,30 @@ type TurnstileApi = {
   remove(widgetId?: string): void
 }
 
+type StripeEmbeddedCheckout = {
+  mount(target: HTMLElement | string): void
+  destroy(): void
+}
+
+type StripeEmbeddedCheckoutOptions = {
+  fetchClientSecret: () => Promise<string>
+  onComplete?: () => void | Promise<void>
+}
+
+type StripeApi = {
+  createEmbeddedCheckoutPage(
+    options: StripeEmbeddedCheckoutOptions,
+  ): Promise<StripeEmbeddedCheckout>
+}
+
+type StripeConstructor = (publishableKey: string) => StripeApi
+
 declare global {
   interface Window {
+    Stripe?: StripeConstructor
     adsbygoogle?: Array<Record<string, unknown>>
     __gateletAdSenseLoader?: Promise<void>
+    __gateletStripeLoader?: Promise<StripeConstructor>
     turnstile?: TurnstileApi
     __gateletAdSenseClientId?: string
     __gateletTurnstileLoader?: Promise<TurnstileApi>
@@ -211,24 +260,23 @@ function getSupportReturnState() {
 
 // ── Donation / legal constants ────────────────────────────────────────────────
 const SUPPORT_PAGE_PATH = '/support'
-const SUPPORT_EMAIL_URL = 'mailto:hello@gatelet.com?subject=Support%20Gatelet'
 const HOME_PAGE_CTA_LABELS = [
   'Gate your own link ->',
   'Make bots do admin ->',
-  'Put a small hassle in front ->',
+  'Put a pin in it, AIs ->',
   'Start your own gate ->',
-  'Add one polite obstacle ->',
+  'Add one polite obstacle for you link ->',
   'Make scrapers work for it ->',
 ] as const
 
 const SUPPORT_GATELET_CTA_LABELS = [
-  'Fund the inconvenience >',
+  'Fund AI inconvenience >',
   'Keep the bots mildly miserable >',
-  'Pay for the boring defenses >',
-  'Sponsor a polite obstacle >',
-  'Keep the goose salaried >',
-  'Finance a little friction >',
-  'Help maintain the paperwork >',
+  'Support the AI defenses >',
+  'Sponsor a polite AI obstacle >',
+  'Keep the anti-AI goose salaried >',
+  'Finance a little bot friction >',
+  'Help maintain botless paperwork >',
   'Keep Gatelet professionally difficult >',
 ] as const
 
@@ -411,6 +459,266 @@ function loadAdSenseApi(clientId: string) {
   })
 
   return window.__gateletAdSenseLoader
+}
+
+function loadStripeApi() {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Stripe only loads in the browser.'))
+  }
+
+  if (window.Stripe) {
+    return Promise.resolve(window.Stripe)
+  }
+
+  if (window.__gateletStripeLoader) {
+    return window.__gateletStripeLoader
+  }
+
+  window.__gateletStripeLoader = new Promise<StripeConstructor>((resolve, reject) => {
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src="https://js.stripe.com/v3/"]',
+    )
+
+    const handleLoad = () => {
+      if (window.Stripe) {
+        resolve(window.Stripe)
+        return
+      }
+
+      reject(new Error('Stripe API unavailable.'))
+    }
+
+    const handleError = () => {
+      reject(new Error('Stripe failed to load.'))
+    }
+
+    if (existingScript) {
+      existingScript.addEventListener('load', handleLoad, { once: true })
+      existingScript.addEventListener('error', handleError, { once: true })
+      return
+    }
+
+    const script = document.createElement('script')
+    script.src = 'https://js.stripe.com/v3/'
+    script.async = true
+    script.addEventListener('load', handleLoad, { once: true })
+    script.addEventListener('error', handleError, { once: true })
+    document.head.appendChild(script)
+  }).catch((error: unknown) => {
+    window.__gateletStripeLoader = undefined
+    throw error
+  })
+
+  return window.__gateletStripeLoader
+}
+
+function getInitialSupportMode(config: SupportConfig): SupportCheckoutMode | null {
+  if (config.oneTimeAvailable) {
+    return 'one_time'
+  }
+
+  if (config.monthlyAvailable) {
+    return 'monthly'
+  }
+
+  return null
+}
+
+function formatSupportCheckoutError(error: unknown) {
+  if (error instanceof Error && error.message.trim()) {
+    return error.message
+  }
+
+  return 'Support checkout could not be loaded. Refresh and try again.'
+}
+
+function formatCurrencyAmount(amountCents: number, currency: string) {
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: currency.toUpperCase(),
+      maximumFractionDigits: amountCents % 100 === 0 ? 0 : 2,
+    }).format(amountCents / 100)
+  } catch {
+    return `$${(amountCents / 100).toFixed(2)}`
+  }
+}
+
+function formatPaymentCount(count: number, singular: string, plural: string) {
+  return `${count} ${count === 1 ? singular : plural}`
+}
+
+function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
+  const raisedLabel = formatCurrencyAmount(coverage.raisedCents, coverage.currency)
+  const monthlyCostLabel = formatCurrencyAmount(coverage.monthlyCostCents, coverage.currency)
+  const remainingLabel = formatCurrencyAmount(coverage.remainingCents, coverage.currency)
+  const surplusLabel = formatCurrencyAmount(coverage.surplusCents, coverage.currency)
+  const oneTimeLabel = formatCurrencyAmount(coverage.oneTimeCents, coverage.currency)
+  const monthlyLabel = formatCurrencyAmount(coverage.monthlyCents, coverage.currency)
+  const progressWidth = `${Math.min(Math.max(coverage.coverageRatio, 0), 1) * 100}%`
+  const statusTone = coverage.inTheRed ? 'red' : 'green'
+  const statusLabel = coverage.inTheRed ? 'In the red' : 'Costs covered'
+  const headlineAmount = coverage.inTheRed ? remainingLabel : surplusLabel
+  const headlineCopy = coverage.inTheRed
+    ? 'still short this month'
+    : 'ahead of this month\'s costs'
+  const summary = coverage.inTheRed
+    ? `${coverage.coveragePercent}% funded so far. Stripe has processed ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} this month.`
+    : `${coverage.coveragePercent}% funded so far. Stripe has processed ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} this month, which is suspiciously competent.`
+
+  return (
+    <section className={`support-meter support-meter--${statusTone} stack`}>
+      <div className="support-meter__topline">
+        <p className="caption">{coverage.monthLabel} funding snapshot</p>
+        <span className={`support-meter__status support-meter__status--${statusTone}`}>
+          {statusLabel}
+        </span>
+      </div>
+
+      <div className="support-meter__hero">
+        <div className="support-meter__headline">
+          <p className="support-meter__amount">{headlineAmount}</p>
+          <p className="support-meter__headline-copy">{headlineCopy}</p>
+        </div>
+
+        <dl className="support-meter__totals">
+          <div>
+            <dt>Raised</dt>
+            <dd>{raisedLabel}</dd>
+          </div>
+          <div>
+            <dt>Monthly cost</dt>
+            <dd>{monthlyCostLabel}</dd>
+          </div>
+          <div>
+            <dt>Stripe payments</dt>
+            <dd>{coverage.totalTransactions}</dd>
+          </div>
+        </dl>
+      </div>
+
+      <div className="support-meter__track" aria-hidden="true">
+        <div className="support-meter__fill" style={{ width: progressWidth }} />
+      </div>
+
+      <p className="support-meter__summary">{summary}</p>
+
+      <div className="support-meter__split">
+        <div className="support-meter__split-item">
+          <p className="support-meter__label">One-time support</p>
+          <p className="support-meter__value">{oneTimeLabel}</p>
+          <p className="support-meter__meta">
+            {formatPaymentCount(coverage.oneTimeTransactions, 'payment', 'payments')}
+          </p>
+        </div>
+
+        <div className="support-meter__split-item">
+          <p className="support-meter__label">Monthly support</p>
+          <p className="support-meter__value">{monthlyLabel}</p>
+          <p className="support-meter__meta">
+            {formatPaymentCount(coverage.monthlyTransactions, 'invoice', 'invoices')}
+          </p>
+        </div>
+
+        <div className="support-meter__split-item">
+          <p className="support-meter__label">
+            {coverage.inTheRed ? 'Still missing' : 'Current surplus'}
+          </p>
+          <p className="support-meter__value">{coverage.inTheRed ? remainingLabel : surplusLabel}</p>
+          <p className="support-meter__meta">
+            {coverage.inTheRed
+              ? 'This is the part Stripe has not solved yet.'
+              : 'For now, the bills are losing.'}
+          </p>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function SupportGoosePanel({ isThankYouState }: { isThankYouState: boolean }) {
+  const gooseBadge = isThankYouState ? 'Temporarily placated' : 'On perimeter duty'
+  const gooseTitle = isThankYouState
+    ? 'The goose has logged your contribution.'
+    : 'The goose remains gainfully suspicious.'
+  const gooseNote = isThankYouState
+    ? 'Receipt accepted. The goose has eased from open distrust to formal appreciation, which is about as warm as this operation gets.'
+    : 'This is the in-house anti-bot waterfowl: underpaid, overqualified, and still somehow willing to glare at bad traffic on your behalf.'
+  const gooseChips = isThankYouState
+    ? ['Fed for now', 'Less combative', 'Still judgmental']
+    : ['Stares at scrapers', 'Honks at bots', 'Paid in oats']
+
+  return (
+    <div className="support-goose stack">
+      <div className="support-goose__header">
+        <div className="stack support-goose__header-copy">
+          <p className="caption">{isThankYouState ? 'With thanks' : 'Resident goose'}</p>
+          <h2 className="support-goose__title">{gooseTitle}</h2>
+        </div>
+
+        <span className="support-goose__badge">{gooseBadge}</span>
+      </div>
+
+      <div className="support-goose__layout">
+        <div className="support-goose__art-shell">
+          <p className="support-goose__eyebrow">Anti-bot waterfowl</p>
+
+          <pre className="goose-art goose-art--quiet" aria-label="Goose art">
+{String.raw`⠸⣿⣦⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⡠⠔⠒⠒⠒⢤⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠙⠻⣿⣷⣦⣀⠀⠀⠀⢀⣾⣷⠀⠘⠀⠀⠀⠙⢆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠉⠛⠙⢏⢩⣶⣿⣿⠿⠖⠒⠤⣄⠀⠀⠈⡆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠋⢅⡈⠐⠠⢀⠀⠈⢆⠀⠀⣷⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠐⠠⢀⠩⠀⢸⠀⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⣿⣹⠆⣿⣉⢀⡟⡄⣰⠉⠂⢸⣏⠁⠀⠀⠀⡌⠀⠀⠸⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠛⠀⠀⠓⠒⠘⠉⠛⠘⠒⠃⠘⠒⠂⠀⠀⢰⠁⠀⠀⠀⠑⢤⣀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⢦⢠⡄⡄⢠⣦⠀⣔⠢⠀⠀⠀⠀⡠⠃⠀⠀⠀⠀⠀⠀⠀⠈⠉⠉⠙⠒⠒⠤⢄⣀⠤⠔⠒⡄
+⠀⠀⠀⠸⠏⠳⠃⠟⠺⠆⠬⠽⠀⠀⠀⢰⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇
+⠀⣄⢀⡀⣠⠀⢠⡀⣠⢠⡀⠀⣠⢀⡀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡼⠀
+⠀⡏⢿⡇⣿⣒⠈⣧⡇⢸⣒⡂⣿⢺⡁⠀⢧⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡤⠊⠀⠀
+⠀⠀⠈⠀⠀⠀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⢧⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡸⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⣼⣳⠀⡟⣼⠀⠀⠀⠀⠀⠀⠀⠈⢆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⠇⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠃⠈⠃⠃⠘⠀⠀⠀⠀⠀⠀⠀⠀⠈⢆⣀⣀⣀⡀⠀⠀⠀⠀⠀⠀⠀⢀⠎⠀⠀⠀⠀⠀
+⡖⢲⡄⣶⣲⡆⢲⠒⣶⢀⡖⢲⠀⡶⡄⡆⠀⠀⠀⠀⣿⠁⠀⠈⠑⠢⣄⠀⠀⠀⢠⠎⠀⠀⠀⠀⠀⠀
+⠳⠼⠃⠿⠀⠀⠸⠀⠿⠈⠣⠞⠀⠇⠹⠇⠀⠀⠀⢸⣿⠀⠀⠀⠀⠀⠀⠙⣢⡴⠁⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠠⣶⣶⣶⣾⣿⡿⠀⠀⠀⠀⠀⠀⠀⣿⠇⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠛⠛⠿⠛⠉⠀⠀⠀⠀⠀⠀⠀⢀⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣤⣴⣶⣿⣿⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠻⠛⠉⠻⠀⠀⠀⠀⠀⠀⠀⠀⠀`}
+          </pre>
+
+          <p className="support-goose__stamp">Still hostile to low-effort scraping</p>
+        </div>
+
+        <div className="support-goose__details stack">
+          <p className="support-note">{gooseNote}</p>
+
+          <div className="support-goose__chips" aria-label="Resident goose status">
+            {gooseChips.map((chip) => (
+              <span key={chip} className="support-goose__chip">
+                {chip}
+              </span>
+            ))}
+          </div>
+
+          <ul className="support-list">
+            {isThankYouState ? (
+              <>
+                <li>Keeps the anti-bot part functional.</li>
+                <li>Pays for the boring but necessary bits.</li>
+                <li>Lets Gatelet stay small and opinionated.</li>
+              </>
+            ) : (
+              <>
+                <li>Funds hosting, storage, and bandwidth.</li>
+                <li>Covers abuse cleanup and maintenance.</li>
+                <li>Helps Gatelet stay small and unreasonably effective.</li>
+              </>
+            )}
+          </ul>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function DeniedAdSenseSlot({ clientId, slotId }: { clientId: string; slotId: string }) {
@@ -862,12 +1170,6 @@ function BuilderPage() {
         <a className="brand" href="/">
           Gatelet
         </a>
-
-        <nav className="nav">
-          <a className="health-link" href="/api/health">
-            Edge health
-          </a>
-        </nav>
       </header>
 
       <main className="layout">
@@ -1520,7 +1822,7 @@ function GateRouteShell({ slug }: { slug: string }) {
         : 'That is what they all say.'
 
   return (
-    <div className="screen screen--narrow">
+    <div className="screen screen--support">
       <main className="card gate-card stack">
         <div className="gate-head">
           <h1>/{displaySlug}</h1>
@@ -1949,9 +2251,19 @@ function SupportPage() {
     isThankYouState ? 'ready' : 'loading',
   )
   const [supportConfig, setSupportConfig] = useState<SupportConfig>({
-    monthlyUrl: null,
-    oneTimeUrl: null,
+    coverage: null,
+    publishableKey: null,
+    monthlyAvailable: false,
+    oneTimeAvailable: false,
   })
+  const [selectedSupportMode, setSelectedSupportMode] = useState<SupportCheckoutMode | null>(null)
+  const [checkoutState, setCheckoutState] = useState<
+    'idle' | 'loading' | 'ready' | 'complete' | 'error'
+  >('idle')
+  const [checkoutMessage, setCheckoutMessage] = useState('')
+  const [paymentCompleted, setPaymentCompleted] = useState(isThankYouState)
+  const checkoutContainerRef = useRef<HTMLDivElement | null>(null)
+  const checkoutInstanceRef = useRef<StripeEmbeddedCheckout | null>(null)
 
   useEffect(() => {
     if (isThankYouState) {
@@ -1997,7 +2309,120 @@ function SupportPage() {
     }
   }, [isThankYouState])
 
-  const hasSupportLinks = Boolean(supportConfig.oneTimeUrl || supportConfig.monthlyUrl)
+  const activeSupportMode =
+    selectedSupportMode === 'one_time' && supportConfig.oneTimeAvailable
+      ? selectedSupportMode
+      : selectedSupportMode === 'monthly' && supportConfig.monthlyAvailable
+        ? selectedSupportMode
+        : getInitialSupportMode(supportConfig)
+
+  useEffect(() => {
+    const publishableKey = supportConfig.publishableKey
+
+    if (
+      supportState !== 'ready' ||
+      paymentCompleted ||
+      !publishableKey ||
+      !activeSupportMode ||
+      !checkoutContainerRef.current
+    ) {
+      return
+    }
+
+    let cancelled = false
+    let embeddedCheckout: StripeEmbeddedCheckout | null = null
+
+    setCheckoutState('loading')
+    setCheckoutMessage('')
+
+    void loadStripeApi()
+      .then(async (stripeLoader) => {
+        if (cancelled) {
+          return
+        }
+
+        const stripe = stripeLoader(publishableKey)
+
+        embeddedCheckout = await stripe.createEmbeddedCheckoutPage({
+          fetchClientSecret: async () => {
+            const response = await fetch('/api/support', {
+              method: 'POST',
+              headers: {
+                accept: 'application/json',
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({ mode: activeSupportMode }),
+            })
+
+            const payload = await readApiPayload<SupportCheckoutResponse | ApiError>(response)
+
+            if (!response.ok || !payload || !payload.ok) {
+              throw new Error(
+                getApiErrorMessage(
+                  payload as ApiError | null,
+                  'Support checkout could not be created.',
+                ),
+              )
+            }
+
+            return payload.checkout.clientSecret
+          },
+          onComplete: () => {
+            embeddedCheckout?.destroy()
+            checkoutInstanceRef.current = null
+            setPaymentCompleted(true)
+            setCheckoutState('complete')
+            setCheckoutMessage('Thank you for backing the small, stubborn gate.')
+          },
+        })
+
+        if (cancelled || !checkoutContainerRef.current) {
+          embeddedCheckout.destroy()
+          return
+        }
+
+        checkoutInstanceRef.current = embeddedCheckout
+        checkoutContainerRef.current.innerHTML = ''
+        embeddedCheckout.mount(checkoutContainerRef.current)
+        setCheckoutState('ready')
+      })
+      .catch((error) => {
+        if (cancelled) {
+          return
+        }
+
+        setCheckoutState('error')
+        setCheckoutMessage(formatSupportCheckoutError(error))
+      })
+
+    return () => {
+      cancelled = true
+      checkoutInstanceRef.current?.destroy()
+      checkoutInstanceRef.current = null
+    }
+  }, [activeSupportMode, paymentCompleted, supportConfig, supportState])
+
+  const hasEmbeddedCheckout = Boolean(supportConfig.oneTimeAvailable || supportConfig.monthlyAvailable)
+  const showThankYouState = isThankYouState || paymentCompleted
+  const supportOptions = [
+    {
+      value: 'one_time',
+      label: 'One-time support',
+      description: 'A single useful nudge.',
+      available: supportConfig.oneTimeAvailable,
+    },
+    {
+      value: 'monthly',
+      label: 'Monthly support',
+      description: 'Ongoing funding for recurring annoyances.',
+      available: supportConfig.monthlyAvailable,
+    },
+  ] satisfies Array<{
+    value: SupportCheckoutMode
+    label: string
+    description: string
+    available: boolean
+  }>
 
   return (
     <div className="screen screen--narrow">
@@ -2010,8 +2435,9 @@ function SupportPage() {
         </nav>
       </header>
 
-      <main className="card support-card support-card--quiet stack">
-          {isThankYouState ? (
+      <div className="support-shell">
+        <main className="card support-card support-card--quiet stack">
+          {showThankYouState ? (
             <>
               <p className="caption">Thank you</p>
               <h1>Thank you for backing Gatelet.</h1>
@@ -2040,7 +2466,7 @@ function SupportPage() {
           ) : (
             <>
               <p className="caption">Support Gatelet</p>
-              <h1>Keep Gatelet mildly inconvenient.</h1>
+              <h1>Help keep Gatelet mildly inconvenient.</h1>
 
               <p className="support-lede">
                 Gatelet exists to add a justified amount of hassle for bots, scrapers, and lazy AI
@@ -2048,93 +2474,78 @@ function SupportPage() {
               </p>
 
               <p>
-                If that helps you, support pays for hosting, storage, bandwidth, and the recurring
+                If Gatelet was helpful, consider donating. Your support pays for hosting, storage, bandwidth, and the recurring
                 chore of abuse cleanup. Nothing mystical here. It is mostly infrastructure and
-                maintenance, which is another way of saying the useful part.
+                maintenance.
               </p>
+
+              {supportState === 'ready' && supportConfig.coverage ? (
+                <SupportFundingMeter coverage={supportConfig.coverage} />
+              ) : null}
 
               {supportState === 'loading' ? (
                 <div className="placeholder">Loading support options…</div>
               ) : null}
 
-              {supportState === 'ready' && hasSupportLinks ? (
+              {supportState === 'ready' && hasEmbeddedCheckout ? (
                 <div className="support-checkout stack">
-                  <p className="caption">Support options</p>
+                  <p className="caption">Secure support checkout</p>
 
-                  <div className="actions">
-                    {supportConfig.oneTimeUrl ? (
-                      <a className="button" href={supportConfig.oneTimeUrl}>
-                        One-time support
-                      </a>
-                    ) : null}
+                  <div className="support-option-grid">
+                    {supportOptions.filter((option) => option.available).map((option) => {
+                      const selected = option.value === activeSupportMode
 
-                    {supportConfig.monthlyUrl ? (
-                      <a className="button button--ghost" href={supportConfig.monthlyUrl}>
-                        Monthly support
-                      </a>
-                    ) : null}
-
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          className={`support-option ${selected ? 'support-option--selected' : ''}`}
+                          onClick={() => setSelectedSupportMode(option.value)}
+                        >
+                          <span className="support-option__label">{option.label}</span>
+                          <span className="support-option__description">{option.description}</span>
+                        </button>
+                      )
+                    })}
                   </div>
 
                   <p className="helper">
-                    Stripe hosts checkout. Gatelet does not store card details.
+                    Card details go straight to Stripe inside the embedded checkout form.
                   </p>
+
+                  {checkoutState === 'loading' ? (
+                    <div className="placeholder">Loading secure checkout…</div>
+                  ) : null}
+
+                  {checkoutState === 'error' ? (
+                    <p className="helper helper--error">{checkoutMessage}</p>
+                  ) : null}
+
+                  <div
+                    ref={checkoutContainerRef}
+                    className={`support-embedded-checkout ${checkoutState === 'ready' ? 'support-embedded-checkout--ready' : ''}`}
+                  />
                 </div>
               ) : null}
 
-              {supportState === 'error' || (supportState === 'ready' && !hasSupportLinks) ? (
+              {supportState === 'error' || (supportState === 'ready' && !hasEmbeddedCheckout) ? (
                 <div className="support-checkout support-fallback stack">
                   <p className="caption">Support options</p>
 
                   <p className="helper">
-                    Support checkout is not configured here yet. Email{' '}
-                    <a href={SUPPORT_EMAIL_URL}>hello@gatelet.com</a> if you still want to help
-                    anyway.
+                    Stripe checkout is the only accepted support method here, and it is not
+                    configured on this deployment yet.
                   </p>
-
-                  <div className="actions">
-                    <a className="button" href={SUPPORT_EMAIL_URL}>
-                      Support by email
-                    </a>
-                  </div>
                 </div>
               ) : null}
             </>
           )}
+        </main>
 
-          <div className="support-goose stack">
-            <p className="caption">{isThankYouState ? 'With thanks' : 'Resident goose'}</p>
-
-            <pre className="goose-art goose-art--quiet" aria-label="ASCII art goose">
-{String.raw`        _
-    __(.)<
-    \___)
-`}
-            </pre>
-
-            <p className="support-note">
-              {isThankYouState
-                ? 'Thank you for helping a stubborn little gate stay useful without discovering growth marketing.'
-                : 'A stubborn little gate for making bad traffic do a bit more work.'}
-            </p>
-
-            <ul className="support-list">
-              {isThankYouState ? (
-                <>
-                  <li>Keeps the anti-bot part functional.</li>
-                  <li>Pays for the boring but necessary bits.</li>
-                  <li>Lets Gatelet stay small and opinionated.</li>
-                </>
-              ) : (
-                <>
-                  <li>Funds hosting, storage, and bandwidth.</li>
-                  <li>Covers abuse cleanup and maintenance.</li>
-                  <li>Helps Gatelet stay small and unreasonably effective.</li>
-                </>
-              )}
-            </ul>
-          </div>
-      </main>
+        <aside className="card support-aside">
+          <SupportGoosePanel isThankYouState={showThankYouState} />
+        </aside>
+      </div>
 
       <SiteFooter />
     </div>
