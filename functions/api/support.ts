@@ -1,6 +1,6 @@
 import { errorResponse, type GateletEnv } from '../../lib/gates'
 
-const DEFAULT_SUPPORT_CURRENCY = 'usd'
+const DEFAULT_SUPPORT_CURRENCY = 'eur'
 const STRIPE_SOURCE_METADATA = 'gatelet_support'
 
 type SupportConfigPayload = {
@@ -8,6 +8,7 @@ type SupportConfigPayload = {
   support: {
     coverage: SupportCoverage | null
     publishableKey: string | null
+    recurringLabel: string | null
     monthlyAvailable: boolean
     oneTimeAvailable: boolean
   }
@@ -30,6 +31,7 @@ type SupportCoverage = {
   coverageRatio: number
   coveragePercent: number
   inTheRed: boolean
+  recurringLabel: string
 }
 
 type SupportCheckoutPayload = {
@@ -60,12 +62,25 @@ type StripeInvoice = {
   currency?: string | null
   id?: string
   lines?: {
-    data?: Array<{
-      price?: {
-        id?: string | null
-      } | null
-    }>
+    data?: StripeInvoiceLine[]
   }
+}
+
+type StripePrice = {
+  id?: string
+  recurring?: {
+    interval?: 'day' | 'week' | 'month' | 'year' | null
+    interval_count?: number | null
+  } | null
+}
+
+type StripeInvoiceLine = {
+  amount?: number | null
+  period?: {
+    start?: number | null
+    end?: number | null
+  } | null
+  price?: StripePrice | null
 }
 
 type StripeListResponse<T extends { id?: string }> = {
@@ -150,12 +165,83 @@ function getMonthStartTimestamp(date: Date) {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000
 }
 
+function getNextMonthStartTimestamp(date: Date) {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / 1000
+}
+
+function getRecurringInvoiceLookbackStartTimestamp(date: Date) {
+  return Date.UTC(date.getUTCFullYear() - 2, date.getUTCMonth(), 1) / 1000
+}
+
+function getRecurringSupportLabel(price: StripePrice | null | undefined) {
+  const interval = price?.recurring?.interval ?? null
+  const intervalCount =
+    typeof price?.recurring?.interval_count === 'number' && price.recurring.interval_count > 0
+      ? price.recurring.interval_count
+      : 1
+
+  switch (interval) {
+    case 'year':
+      return intervalCount === 1 ? 'Yearly support' : `Every ${intervalCount} years`
+    case 'month':
+      return intervalCount === 1 ? 'Monthly support' : `Every ${intervalCount} months`
+    case 'week':
+      return intervalCount === 1 ? 'Weekly support' : `Every ${intervalCount} weeks`
+    case 'day':
+      return intervalCount === 1 ? 'Daily support' : `Every ${intervalCount} days`
+    default:
+      return 'Recurring support'
+  }
+}
+
+function getRecurringInvoiceContributionCents(
+  invoiceAmountPaid: number,
+  matchingLines: StripeInvoiceLine[],
+  monthStartTimestamp: number,
+  nextMonthStartTimestamp: number,
+) {
+  return matchingLines.reduce((total, line) => {
+    const baseAmount =
+      typeof line.amount === 'number' && line.amount > 0
+        ? line.amount
+        : matchingLines.length === 1 && invoiceAmountPaid > 0
+          ? invoiceAmountPaid
+          : 0
+
+    if (baseAmount <= 0) {
+      return total
+    }
+
+    const periodStart = line.period?.start
+    const periodEnd = line.period?.end
+
+    if (
+      typeof periodStart !== 'number' ||
+      typeof periodEnd !== 'number' ||
+      periodEnd <= periodStart
+    ) {
+      return total + baseAmount
+    }
+
+    const overlapStart = Math.max(periodStart, monthStartTimestamp)
+    const overlapEnd = Math.min(periodEnd, nextMonthStartTimestamp)
+
+    if (overlapEnd <= overlapStart) {
+      return total
+    }
+
+    return total + Math.round(baseAmount * ((overlapEnd - overlapStart) / (periodEnd - periodStart)))
+  }, 0)
+}
+
 function getSupportConfig(env: GateletEnv) {
   const publishableKey = getConfiguredPublishableKey(env.STRIPE_PUBLISHABLE_KEY)
   const secretKey = getConfiguredSecretKey(env.STRIPE_SECRET_KEY)
   const currency = getConfiguredCurrency(env.GATELET_SUPPORT_CURRENCY)
   const monthlyCostCents = getConfiguredCostCents(env.GATELET_SUPPORT_MONTHLY_COST_CENTS)
-  const monthlyPriceId = getConfiguredPriceId(env.STRIPE_SUPPORT_MONTHLY_PRICE_ID)
+  const monthlyPriceId = getConfiguredPriceId(
+    env.STRIPE_SUPPORT_RECURRING_PRICE_ID ?? env.STRIPE_SUPPORT_MONTHLY_PRICE_ID,
+  )
   const oneTimePriceId = getConfiguredPriceId(env.STRIPE_SUPPORT_ONE_TIME_PRICE_ID)
 
   return {
@@ -241,6 +327,32 @@ async function readStripePayload<T>(response: Response) {
   return (await response.json().catch(() => null)) as T | StripeErrorPayload | null
 }
 
+async function getStripePrice(secretKey: string, priceId: string): Promise<StripePrice | null> {
+  const response = await fetch(`https://api.stripe.com/v1/prices/${encodeURIComponent(priceId)}`, {
+    headers: {
+      authorization: `Bearer ${secretKey}`,
+    },
+  })
+
+  const rawPayload = await readStripePayload<StripePrice>(response)
+
+  if (!response.ok) {
+    const message = rawPayload && 'error' in rawPayload
+      ? rawPayload.error?.message
+      : undefined
+
+    throw new Error(message ?? 'Stripe recurring support price could not be loaded.')
+  }
+
+  if (!rawPayload || 'error' in rawPayload) {
+    return null
+  }
+
+  const price = rawPayload as StripePrice
+
+  return price
+}
+
 async function listStripeCollection<T extends { id?: string }>(
   secretKey: string,
   path: string,
@@ -306,6 +418,8 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
 
   const now = new Date()
   const monthStartTimestamp = getMonthStartTimestamp(now)
+  const nextMonthStartTimestamp = getNextMonthStartTimestamp(now)
+  const recurringInvoiceLookbackStartTimestamp = getRecurringInvoiceLookbackStartTimestamp(now)
   const stripeParams = [['created[gte]', String(monthStartTimestamp)]] as Array<[string, string]>
 
   const [sessions, invoices] = await Promise.all([
@@ -320,7 +434,11 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
       ? listStripeCollection<StripeInvoice>(
           supportConfig.secretKey,
           'invoices',
-          [...stripeParams, ['status', 'paid'], ['expand[]', 'data.lines.data.price']],
+          [
+            ['created[gte]', String(recurringInvoiceLookbackStartTimestamp)],
+            ['status', 'paid'],
+            ['expand[]', 'data.lines.data.price'],
+          ],
         )
       : Promise.resolve([] as StripeInvoice[]),
   ])
@@ -338,18 +456,33 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
     )
   })
 
-  const monthlyInvoices = invoices.filter((invoice) => {
+  const monthlyInvoices = invoices.flatMap((invoice) => {
     const invoiceCurrency = invoice.currency?.toLowerCase() ?? supportConfig.currency
-    const hasMatchingPrice = invoice.lines?.data?.some(
+    const matchingLines = invoice.lines?.data?.filter(
       (line) => line.price?.id === supportConfig.monthlyPriceId,
-    ) ?? false
+    ) ?? []
 
-    return (
-      hasMatchingPrice &&
-      invoiceCurrency === supportConfig.currency &&
-      typeof invoice.amount_paid === 'number' &&
-      invoice.amount_paid > 0
+    const contributionCents = getRecurringInvoiceContributionCents(
+      invoice.amount_paid ?? 0,
+      matchingLines,
+      monthStartTimestamp,
+      nextMonthStartTimestamp,
     )
+
+    if (
+      matchingLines.length === 0 ||
+      invoiceCurrency !== supportConfig.currency ||
+      typeof invoice.amount_paid !== 'number' ||
+      invoice.amount_paid <= 0 ||
+      contributionCents <= 0
+    ) {
+      return []
+    }
+
+    return [{
+      contributionCents,
+      recurringLabel: getRecurringSupportLabel(matchingLines[0]?.price),
+    }]
   })
 
   const oneTimeCents = oneTimeSessions.reduce(
@@ -357,7 +490,7 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
     0,
   )
   const monthlyCents = monthlyInvoices.reduce(
-    (total, invoice) => total + (invoice.amount_paid ?? 0),
+    (total, invoice) => total + invoice.contributionCents,
     0,
   )
   const raisedCents = oneTimeCents + monthlyCents
@@ -380,21 +513,36 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
     coverageRatio,
     coveragePercent: Math.round(coverageRatio * 100),
     inTheRed: raisedCents < supportConfig.monthlyCostCents,
+    recurringLabel: monthlyInvoices[0]?.recurringLabel ?? 'Recurring support',
   } satisfies SupportCoverage
 }
 
 export async function onRequestGet(context: HandlerContext) {
   const supportConfig = getSupportConfig(context.env)
-  const coverage = await getSupportCoverage(supportConfig).catch(() => null)
+  const [coverage, recurringPrice] = await Promise.all([
+    getSupportCoverage(supportConfig).catch(() => null),
+    supportConfig.secretKey && supportConfig.monthlyPriceId
+      ? getStripePrice(supportConfig.secretKey, supportConfig.monthlyPriceId).catch(() => null)
+      : Promise.resolve(null),
+  ])
+  const recurringLabel = supportConfig.monthlyAvailable
+    ? getRecurringSupportLabel(recurringPrice)
+    : null
 
   const payload: SupportConfigPayload = {
     ok: true,
     support: {
-      coverage,
+      coverage: coverage
+        ? {
+            ...coverage,
+            recurringLabel: recurringLabel ?? coverage.recurringLabel,
+          }
+        : null,
       publishableKey:
         supportConfig.monthlyAvailable || supportConfig.oneTimeAvailable
           ? supportConfig.publishableKey
           : null,
+      recurringLabel,
       monthlyAvailable: supportConfig.monthlyAvailable,
       oneTimeAvailable: supportConfig.oneTimeAvailable,
     },

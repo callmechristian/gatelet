@@ -55,8 +55,8 @@ npm run lint
 - Gates now support configurable retention windows plus a permanent option.
 - Expired gates are purged during gate-related traffic, and any gate with more than 90 days of inactivity is also deleted.
 - Selecting a permanent path in the builder shows a support CTA because those routes skip fixed expiry and can stay live until they hit the 90-day inactivity cutoff.
-- The support page can embed Stripe Checkout directly when `STRIPE_PUBLISHABLE_KEY`, `STRIPE_SECRET_KEY`, and at least one of `STRIPE_SUPPORT_ONE_TIME_PRICE_ID` or `STRIPE_SUPPORT_MONTHLY_PRICE_ID` are configured.
-- The support page can also show a live monthly funding meter from paid Stripe support transactions when `GATELET_SUPPORT_MONTHLY_COST_CENTS` is configured.
+- The support page can embed Stripe Checkout directly when `STRIPE_PUBLISHABLE_KEY`, `STRIPE_SECRET_KEY`, and at least one of `STRIPE_SUPPORT_ONE_TIME_PRICE_ID` or `STRIPE_SUPPORT_RECURRING_PRICE_ID` are configured.
+- The support page can also show a live monthly funding meter from linked paid Stripe support transactions when `GATELET_SUPPORT_MONTHLY_COST_CENTS` is configured.
 - The `/denied` page can render Google AdSense display slots from `GATELET_ADSENSE_CLIENT_ID`, `GATELET_ADSENSE_DENIED_PRIMARY_SLOT`, and `GATELET_ADSENSE_DENIED_SECONDARY_SLOT`.
 - `POST /api/gates/admin` creates true permanent gates when the request includes `Authorization: Bearer <GATELET_ADMIN_API_KEY>` or `x-gatelet-admin-key: <GATELET_ADMIN_API_KEY>`.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
@@ -114,14 +114,14 @@ Optional embedded Stripe support checkout in `.dev.vars`:
 STRIPE_PUBLISHABLE_KEY=pk_test_replace_me
 STRIPE_SECRET_KEY=sk_test_replace_me
 STRIPE_SUPPORT_ONE_TIME_PRICE_ID=price_replace_me
-STRIPE_SUPPORT_MONTHLY_PRICE_ID=price_replace_me
+STRIPE_SUPPORT_RECURRING_PRICE_ID=price_replace_me
 GATELET_SUPPORT_MONTHLY_COST_CENTS=7900
-GATELET_SUPPORT_CURRENCY=usd
+GATELET_SUPPORT_CURRENCY=eur
 ```
 
 The support page will mount Stripe Checkout directly inside Gatelet when the key pair and at least one Price ID are present. This integration keeps checkout on the support page and disables redirect-based payment methods.
 
-If `GATELET_SUPPORT_MONTHLY_COST_CENTS` is set, the support page also shows a live current-month funding meter. One-time support is counted from paid support checkout sessions, monthly support is counted from paid invoices for `STRIPE_SUPPORT_MONTHLY_PRICE_ID`, and the result is compared against your configured monthly cost target. `GATELET_SUPPORT_CURRENCY` defaults to `usd`; keep it aligned with the Stripe Prices you use for support.
+If `GATELET_SUPPORT_MONTHLY_COST_CENTS` is set, the support page also shows a live current-month funding meter. One-time support is counted from paid support checkout sessions, recurring support is counted from linked paid invoices for `STRIPE_SUPPORT_RECURRING_PRICE_ID` and prorated into the current month when Stripe provides service periods, and the result is compared against your configured monthly cost target. `STRIPE_SUPPORT_MONTHLY_PRICE_ID` is still accepted as a backward-compatible fallback for the recurring price ID. `GATELET_SUPPORT_CURRENCY` defaults to `eur`; keep it aligned with the Stripe Prices you use for support.
 
 Optional admin-only permanent gate creation key in `.dev.vars`:
 

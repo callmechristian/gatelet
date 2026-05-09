@@ -78,11 +78,13 @@ type SupportCoverage = {
   coverageRatio: number
   coveragePercent: number
   inTheRed: boolean
+  recurringLabel: string
 }
 
 type SupportConfig = {
   coverage: SupportCoverage | null
   publishableKey: string | null
+  recurringLabel: string | null
   monthlyAvailable: boolean
   oneTimeAvailable: boolean
 }
@@ -554,6 +556,18 @@ function getInitialSupportMode(config: SupportConfig): SupportCheckoutMode | nul
   return null
 }
 
+function getRecurringSupportDescription(recurringLabel: string | null) {
+  if (recurringLabel === 'Yearly support') {
+    return 'One invoice a year for recurring annoyances.'
+  }
+
+  if (recurringLabel === 'Monthly support') {
+    return 'Ongoing funding for recurring annoyances.'
+  }
+
+  return 'Recurring funding for the boring bills.'
+}
+
 function formatSupportCheckoutError(error: unknown) {
   if (error instanceof Error && error.message.trim()) {
     return error.message
@@ -584,7 +598,8 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
   const remainingLabel = formatCurrencyAmount(coverage.remainingCents, coverage.currency)
   const surplusLabel = formatCurrencyAmount(coverage.surplusCents, coverage.currency)
   const oneTimeLabel = formatCurrencyAmount(coverage.oneTimeCents, coverage.currency)
-  const monthlyLabel = formatCurrencyAmount(coverage.monthlyCents, coverage.currency)
+  const recurringContributionLabel = formatCurrencyAmount(coverage.monthlyCents, coverage.currency)
+  const recurringContributionTitle = `${coverage.recurringLabel} contribution`
   const progressWidth = `${Math.min(Math.max(coverage.coverageRatio, 0), 1) * 100}%`
   const statusTone = coverage.inTheRed ? 'red' : 'green'
   const statusLabel = coverage.inTheRed ? 'In the red' : 'Costs covered'
@@ -593,8 +608,8 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
     ? 'still short this month'
     : 'ahead of this month\'s costs'
   const summary = coverage.inTheRed
-    ? `${coverage.coveragePercent}% funded so far. Stripe has processed ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} this month.`
-    : `${coverage.coveragePercent}% funded so far. Stripe has processed ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} this month, which is suspiciously competent.`
+    ? `${coverage.coveragePercent}% funded so far. Stripe has recorded ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} contributing to this month.`
+    : `${coverage.coveragePercent}% funded so far. Stripe has recorded ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} contributing to this month, which is suspiciously competent.`
 
   return (
     <section className={`support-meter support-meter--${statusTone} stack`}>
@@ -617,7 +632,7 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
             <dd>{raisedLabel}</dd>
           </div>
           <div>
-            <dt>Monthly cost</dt>
+            <dt>Monthly running cost</dt>
             <dd>{monthlyCostLabel}</dd>
           </div>
           <div>
@@ -643,10 +658,10 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
         </div>
 
         <div className="support-meter__split-item">
-          <p className="support-meter__label">Monthly support</p>
-          <p className="support-meter__value">{monthlyLabel}</p>
+          <p className="support-meter__label">{recurringContributionTitle}</p>
+          <p className="support-meter__value">{recurringContributionLabel}</p>
           <p className="support-meter__meta">
-            {formatPaymentCount(coverage.monthlyTransactions, 'invoice', 'invoices')}
+            {formatPaymentCount(coverage.monthlyTransactions, 'linked paid invoice', 'linked paid invoices')}
           </p>
         </div>
 
@@ -2292,6 +2307,7 @@ function SupportPage() {
   const [supportConfig, setSupportConfig] = useState<SupportConfig>({
     coverage: null,
     publishableKey: null,
+    recurringLabel: null,
     monthlyAvailable: false,
     oneTimeAvailable: false,
   })
@@ -2452,8 +2468,8 @@ function SupportPage() {
     },
     {
       value: 'monthly',
-      label: 'Monthly support',
-      description: 'Ongoing funding for recurring annoyances.',
+      label: supportConfig.recurringLabel ?? 'Recurring support',
+      description: getRecurringSupportDescription(supportConfig.recurringLabel),
       available: supportConfig.monthlyAvailable,
     },
   ] satisfies Array<{
