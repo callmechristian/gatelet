@@ -811,10 +811,11 @@
 }
 
 .support-meter__hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(240px, 1fr);
-  gap: 16px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  text-align: center;
 }
 
 .support-meter__headline,
@@ -823,8 +824,15 @@
 .support-meter__summary,
 .support-meter__label,
 .support-meter__value,
-.support-meter__meta {
+.support-meter__meta,
+.support-meter__axis-label {
   margin: 0;
+}
+
+.support-meter__headline {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
 }
 
 .support-meter__amount {
@@ -837,7 +845,7 @@
 
 .support-meter__headline-copy,
 .support-meter__label,
-.support-meter__totals dt {
+.support-meter__axis-label {
   font-family: var(--mono);
   font-size: 0.73rem;
   font-weight: 700;
@@ -847,18 +855,115 @@
 
 .support-meter__headline-copy,
 .support-meter__meta,
-.support-meter__totals dt {
+.support-meter__axis-label {
   color: var(--muted);
 }
 
-.support-meter__totals {
+.support-meter__axis-shell {
+  width: min(100%, 54rem);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-  margin: 0;
 }
 
-.support-meter__totals div,
+.support-meter__axis {
+  position: relative;
+  height: 30px;
+}
+
+.support-meter__axis-track {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 14px;
+  border: 1px solid rgba(92, 66, 39, 0.14);
+  border-radius: 999px;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(178, 78, 53, 0.34) 0%,
+      rgba(178, 78, 53, 0.34) 50%,
+      rgba(189, 172, 99, 0.22) 68%,
+      rgba(31, 106, 79, 0.34) 100%
+    );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  transform: translateY(-50%);
+}
+
+.support-meter__axis-balance {
+  position: absolute;
+  top: 50%;
+  height: 18px;
+  min-width: 0;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  box-shadow: 0 6px 18px rgba(95, 61, 36, 0.12);
+}
+
+.support-meter__axis-balance--red {
+  background: linear-gradient(90deg, rgba(223, 112, 90, 0.7), rgba(178, 78, 53, 0.92));
+}
+
+.support-meter__axis-balance--green {
+  background: linear-gradient(90deg, rgba(75, 160, 110, 0.76), rgba(31, 106, 79, 0.92));
+}
+
+.support-meter__axis-origin,
+.support-meter__axis-milestone,
+.support-meter__axis-indicator {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.support-meter__axis-origin {
+  left: 50%;
+  width: 3px;
+  height: 28px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(36, 28, 21, 0) 0%, var(--ink) 16%, var(--ink) 84%, rgba(36, 28, 21, 0) 100%);
+}
+
+.support-meter__axis-milestone {
+  width: 1px;
+  height: 22px;
+  background: rgba(36, 28, 21, 0.24);
+}
+
+.support-meter__axis-indicator {
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  border-radius: 999px;
+  box-shadow: 0 8px 18px rgba(95, 61, 36, 0.18);
+}
+
+.support-meter__axis-indicator--red {
+  background: #b24e35;
+}
+
+.support-meter__axis-indicator--green {
+  background: #1f6a4f;
+}
+
+.support-meter__axis-labels {
+  position: relative;
+  height: 18px;
+}
+
+.support-meter__axis-label {
+  position: absolute;
+  top: 0;
+  font-size: 0.64rem;
+  line-height: 1;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.support-meter__axis-label--origin {
+  color: var(--ink);
+}
+
 .support-meter__split-item {
   padding: 14px 15px;
   border: 1px solid rgba(141, 116, 87, 0.22);
@@ -866,37 +971,12 @@
   background: rgba(255, 252, 246, 0.76);
 }
 
-.support-meter__totals dd {
-  margin: 6px 0 0;
-  color: var(--ink);
-  font-size: 1.02rem;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.support-meter__track {
-  position: relative;
-  height: 14px;
-  border-radius: 999px;
-  background: rgba(92, 66, 39, 0.1);
-  overflow: hidden;
-}
-
-.support-meter__fill {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #c85134 0%, #e59a42 55%, #21664d 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
-}
-
-.support-meter--green .support-meter__fill {
-  background: linear-gradient(90deg, #1f6a4f 0%, #63a46c 100%);
-}
-
 .support-meter__summary {
-  max-width: 44rem;
+  max-width: 48rem;
+  margin-inline: auto;
   font-size: 0.98rem;
   line-height: 1.68;
+  text-align: center;
 }
 
 .support-meter__split {
@@ -1212,14 +1292,22 @@
 
   .support-meter__topline,
   .support-meter__hero {
-    grid-template-columns: 1fr;
     flex-direction: column;
     align-items: flex-start;
   }
 
-  .support-meter__totals,
   .support-meter__split {
     grid-template-columns: 1fr;
+  }
+
+  .support-meter__hero,
+  .support-meter__headline {
+    align-items: center;
+  }
+
+  .support-meter__axis-label {
+    font-size: 0.58rem;
+    letter-spacing: 0.04em;
   }
 
   .card {

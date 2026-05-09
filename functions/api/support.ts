@@ -465,7 +465,7 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
   const deficitCents = Math.max(-balanceCents, 0)
   const surplusCents = Math.max(balanceCents, 0)
   const coverageRatio = raisedCents / annualCostCents
-  const yearsFunded = raisedCents / annualCostCents
+  const yearsFunded = surplusCents / annualCostCents
 
   return {
     windowLabel: 'Last 12 months',

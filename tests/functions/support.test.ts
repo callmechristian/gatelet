@@ -203,7 +203,7 @@ describe('support checkout config and session creation', () => {
       coveragePercent: 50,
       inTheRed: true,
       recurringLabel: 'Yearly support',
-      yearsFunded: 0.5,
+      yearsFunded: 0,
     })
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/v1/checkout/sessions?'))).toBe(true)
@@ -305,7 +305,7 @@ describe('support checkout config and session creation', () => {
       recurringCents: 12000,
       recurringTransactions: 1,
       recurringLabel: 'Yearly support',
-      yearsFunded: 17 / 12,
+      yearsFunded: 5 / 12,
     })
   })
 

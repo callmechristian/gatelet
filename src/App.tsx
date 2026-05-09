@@ -313,6 +313,9 @@ const SUPPORT_SURPLUS_GOOSE_LINES = [
   'The goose has become smug enough to budget in honks.',
 ] as const
 
+const SUPPORT_BALANCE_MILESTONES = [1, 2, 5, 25] as const
+const SUPPORT_BALANCE_AXIS_MAX_YEARS = 25
+
 const AI_QUESTION_OPTIONS = [
   { value: 'no', label: 'No' },
   { value: 'yes', label: 'Yes' },
@@ -606,6 +609,32 @@ function formatSignedCurrencyAmount(amountCents: number, currency: string) {
   return amountCents < 0 ? `-${absoluteLabel}` : absoluteLabel
 }
 
+function getSupportBalanceAxisOffsetPercent(years: number) {
+  if (!Number.isFinite(years) || years <= 0) {
+    return 0
+  }
+
+  const clampedYears = Math.min(years, SUPPORT_BALANCE_AXIS_MAX_YEARS)
+
+  return (
+    (Math.log10(clampedYears + 1) / Math.log10(SUPPORT_BALANCE_AXIS_MAX_YEARS + 1)) * 50
+  )
+}
+
+function getSupportBalanceAxisPosition(balanceCents: number, annualCostCents: number) {
+  if (!Number.isFinite(balanceCents) || !Number.isFinite(annualCostCents) || annualCostCents <= 0) {
+    return 50
+  }
+
+  const offsetPercent = getSupportBalanceAxisOffsetPercent(Math.abs(balanceCents) / annualCostCents)
+
+  return balanceCents < 0 ? 50 - offsetPercent : 50 + offsetPercent
+}
+
+function getSupportPositiveAxisPosition(years: number) {
+  return 50 + getSupportBalanceAxisOffsetPercent(years)
+}
+
 function formatYearsFunded(yearsFunded: number) {
   if (!Number.isFinite(yearsFunded) || yearsFunded <= 0) {
     return '0 years'
@@ -625,22 +654,48 @@ function formatPaymentCount(count: number, singular: string, plural: string) {
 
 function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
   const surplusGooseLine = useCtaLabel(SUPPORT_SURPLUS_GOOSE_LINES)
-  const raisedLabel = formatCurrencyAmount(coverage.raisedCents, coverage.currency)
-  const monthlyCostLabel = formatCurrencyAmount(coverage.monthlyCostCents, coverage.currency)
-  const annualCostLabel = formatCurrencyAmount(coverage.annualCostCents, coverage.currency)
   const balanceLabel = formatSignedCurrencyAmount(coverage.balanceCents, coverage.currency)
+  const deficitLabel = formatCurrencyAmount(coverage.deficitCents, coverage.currency)
   const oneTimeLabel = formatCurrencyAmount(coverage.oneTimeCents, coverage.currency)
   const recurringContributionLabel = formatCurrencyAmount(coverage.recurringCents, coverage.currency)
   const recurringContributionTitle = `${coverage.recurringLabel} payments`
   const fundedYearsLabel = formatYearsFunded(coverage.yearsFunded)
-  const progressWidth = `${Math.min(Math.max(coverage.coverageRatio, 0), 1) * 100}%`
+  const isProfitable = coverage.balanceCents > 0
+  const atBreakEven = coverage.balanceCents === 0
   const statusTone = coverage.inTheRed ? 'red' : 'green'
-  const statusLabel = coverage.inTheRed ? 'Negative balance' : 'Goose in profit'
+  const statusLabel = coverage.inTheRed
+    ? 'Negative balance'
+    : atBreakEven
+      ? 'At break-even'
+      : 'Goose in profit'
   const headlineAmount = balanceLabel
   const headlineCopy = 'rolling 12-month balance'
   const summary = coverage.inTheRed
-    ? `${coverage.coveragePercent}% of the annual target has been covered in the last 12 months. Stripe has recorded ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} in that window.`
-    : `${coverage.coveragePercent}% of the annual target has been covered in the last 12 months. ${surplusGooseLine} At the current monthly cost, Gatelet is funded for about ${fundedYearsLabel}.`
+    ? `${coverage.coveragePercent}% of the annual target has been covered in the last 12 months. ${deficitLabel} short of zero across that window.`
+    : atBreakEven
+      ? 'Exactly even over the last 12 months. The goose has nothing to gloat about yet.'
+      : `${surplusGooseLine} ${coverage.coveragePercent}% of the annual target has been covered in the last 12 months, leaving about ${fundedYearsLabel} banked at the current monthly cost.`
+  const balanceAxisPosition = getSupportBalanceAxisPosition(
+    coverage.balanceCents,
+    coverage.annualCostCents,
+  )
+  const balanceAxisLeft = `${Math.min(50, balanceAxisPosition)}%`
+  const balanceAxisWidth = `${Math.abs(balanceAxisPosition - 50)}%`
+  const balanceDetailLabel = coverage.inTheRed
+    ? 'Funding gap'
+    : isProfitable
+      ? 'Runway'
+      : 'Break-even'
+  const balanceDetailValue = coverage.inTheRed
+    ? deficitLabel
+    : isProfitable
+      ? fundedYearsLabel
+      : '0 years'
+  const balanceDetailMeta = coverage.inTheRed
+    ? 'Needed to claw back to zero across the rolling 12-month window.'
+    : isProfitable
+      ? 'Banked beyond zero at the current monthly cost.'
+      : 'Neither underwater nor ahead over the rolling window.'
 
   return (
     <section className={`support-meter support-meter--${statusTone} stack`}>
@@ -657,28 +712,42 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
           <p className="support-meter__headline-copy">{headlineCopy}</p>
         </div>
 
-        <dl className="support-meter__totals">
-          <div>
-            <dt>Raised</dt>
-            <dd>{raisedLabel}</dd>
+        <div className="support-meter__axis-shell" aria-hidden="true">
+          <div className="support-meter__axis">
+            <div className="support-meter__axis-track" />
+            <div
+              className={`support-meter__axis-balance support-meter__axis-balance--${statusTone}`}
+              style={{ left: balanceAxisLeft, width: balanceAxisWidth }}
+            />
+            {SUPPORT_BALANCE_MILESTONES.map((milestone) => (
+              <span
+                key={`support-axis-milestone-${milestone}`}
+                className="support-meter__axis-milestone"
+                style={{ left: `${getSupportPositiveAxisPosition(milestone)}%` }}
+              />
+            ))}
+            <span className="support-meter__axis-origin" />
+            <span
+              className={`support-meter__axis-indicator support-meter__axis-indicator--${statusTone}`}
+              style={{ left: `${balanceAxisPosition}%` }}
+            />
           </div>
-          <div>
-            <dt>12-month cost target</dt>
-            <dd>{annualCostLabel}</dd>
-          </div>
-          <div>
-            <dt>Current monthly cost</dt>
-            <dd>{monthlyCostLabel}</dd>
-          </div>
-          <div>
-            <dt>Support transactions</dt>
-            <dd>{coverage.totalTransactions}</dd>
-          </div>
-        </dl>
-      </div>
 
-      <div className="support-meter__track" aria-hidden="true">
-        <div className="support-meter__fill" style={{ width: progressWidth }} />
+          <div className="support-meter__axis-labels">
+            <span className="support-meter__axis-label support-meter__axis-label--origin" style={{ left: '50%' }}>
+              0
+            </span>
+            {SUPPORT_BALANCE_MILESTONES.map((milestone) => (
+              <span
+                key={`support-axis-label-${milestone}`}
+                className="support-meter__axis-label"
+                style={{ left: `${getSupportPositiveAxisPosition(milestone)}%` }}
+              >
+                {milestone}y
+              </span>
+            ))}
+          </div>
+        </div>
       </div>
 
       <p className="support-meter__summary">{summary}</p>
@@ -701,13 +770,9 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
         </div>
 
         <div className="support-meter__split-item">
-          <p className="support-meter__label">Balance</p>
-          <p className="support-meter__value">{balanceLabel}</p>
-          <p className="support-meter__meta">
-            {coverage.inTheRed
-              ? `${formatCurrencyAmount(coverage.deficitCents, coverage.currency)} below the 12-month target.`
-              : `${surplusGooseLine} About ${fundedYearsLabel} funded at the current monthly cost.`}
-          </p>
+          <p className="support-meter__label">{balanceDetailLabel}</p>
+          <p className="support-meter__value">{balanceDetailValue}</p>
+          <p className="support-meter__meta">{balanceDetailMeta}</p>
         </div>
       </div>
     </section>
