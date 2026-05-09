@@ -56,7 +56,7 @@ npm run lint
 - Expired gates are purged during gate-related traffic, and any gate with more than 90 days of inactivity is also deleted.
 - Selecting a permanent path in the builder shows a support CTA because those routes skip fixed expiry and can stay live until they hit the 90-day inactivity cutoff.
 - The support page can embed Stripe Checkout directly when `STRIPE_PUBLISHABLE_KEY`, `STRIPE_SECRET_KEY`, and at least one of `STRIPE_SUPPORT_ONE_TIME_PRICE_ID` or `STRIPE_SUPPORT_RECURRING_PRICE_ID` are configured.
-- The support page can also show a live monthly funding meter from linked paid Stripe support transactions when `GATELET_SUPPORT_MONTHLY_COST_CENTS` is configured.
+- The support page can also show a live rolling 12-month balance meter from linked paid Stripe support transactions when `GATELET_SUPPORT_MONTHLY_COST_CENTS` is configured.
 - The `/denied` page can render Google AdSense display slots from `GATELET_ADSENSE_CLIENT_ID`, `GATELET_ADSENSE_DENIED_PRIMARY_SLOT`, and `GATELET_ADSENSE_DENIED_SECONDARY_SLOT`.
 - `POST /api/gates/admin` creates true permanent gates when the request includes `Authorization: Bearer <GATELET_ADMIN_API_KEY>` or `x-gatelet-admin-key: <GATELET_ADMIN_API_KEY>`.
 - Basic abuse controls are enabled in D1 with env-configurable defaults.
@@ -121,7 +121,7 @@ GATELET_SUPPORT_CURRENCY=eur
 
 The support page will mount Stripe Checkout directly inside Gatelet when the key pair and at least one Price ID are present. This integration keeps checkout on the support page and disables redirect-based payment methods.
 
-If `GATELET_SUPPORT_MONTHLY_COST_CENTS` is set, the support page also shows a live current-month funding meter. One-time support is counted from paid support checkout sessions, recurring support is counted from linked paid invoices for `STRIPE_SUPPORT_RECURRING_PRICE_ID` and prorated into the current month when Stripe provides service periods, and the result is compared against your configured monthly cost target. `STRIPE_SUPPORT_MONTHLY_PRICE_ID` is still accepted as a backward-compatible fallback for the recurring price ID. `GATELET_SUPPORT_CURRENCY` defaults to `eur`; keep it aligned with the Stripe Prices you use for support.
+If `GATELET_SUPPORT_MONTHLY_COST_CENTS` is set, the support page also shows a live rolling 12-month balance meter. One-time support is counted from paid support checkout sessions in the last 12 months, recurring support is counted from linked paid invoices for `STRIPE_SUPPORT_RECURRING_PRICE_ID` in the same window, and the combined total is compared against 12 times your configured monthly cost target. When the balance goes above zero, the UI shows the surplus, a goose line, and the number of years currently funded at the present monthly cost. `STRIPE_SUPPORT_MONTHLY_PRICE_ID` is still accepted as a backward-compatible fallback for the recurring price ID. `GATELET_SUPPORT_CURRENCY` defaults to `eur`; keep it aligned with the Stripe Prices you use for support.
 
 Optional admin-only permanent gate creation key in `.dev.vars`:
 

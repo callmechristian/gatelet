@@ -17,21 +17,24 @@ type SupportConfigPayload = {
 type SupportCheckoutMode = 'monthly' | 'one_time'
 
 type SupportCoverage = {
-  monthLabel: string
+  windowLabel: string
   currency: string
   monthlyCostCents: number
+  annualCostCents: number
   raisedCents: number
-  remainingCents: number
+  balanceCents: number
+  deficitCents: number
   surplusCents: number
   oneTimeCents: number
-  monthlyCents: number
+  recurringCents: number
   oneTimeTransactions: number
-  monthlyTransactions: number
+  recurringTransactions: number
   totalTransactions: number
   coverageRatio: number
   coveragePercent: number
   inTheRed: boolean
   recurringLabel: string
+  yearsFunded: number
 }
 
 type SupportCheckoutPayload = {
@@ -153,24 +156,11 @@ function getConfiguredCostCents(value: string | undefined) {
   return parsedValue
 }
 
-function getMonthLabel(date: Date) {
-  return new Intl.DateTimeFormat('en', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date)
-}
+function getRollingWindowStartTimestamp(date: Date) {
+  const windowStart = new Date(date)
+  windowStart.setUTCFullYear(windowStart.getUTCFullYear() - 1)
 
-function getMonthStartTimestamp(date: Date) {
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000
-}
-
-function getNextMonthStartTimestamp(date: Date) {
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / 1000
-}
-
-function getRecurringInvoiceLookbackStartTimestamp(date: Date) {
-  return Date.UTC(date.getUTCFullYear() - 2, date.getUTCMonth(), 1) / 1000
+  return Math.floor(windowStart.getTime() / 1000)
 }
 
 function getRecurringSupportLabel(price: StripePrice | null | undefined) {
@@ -197,8 +187,6 @@ function getRecurringSupportLabel(price: StripePrice | null | undefined) {
 function getRecurringInvoiceContributionCents(
   invoiceAmountPaid: number,
   matchingLines: StripeInvoiceLine[],
-  monthStartTimestamp: number,
-  nextMonthStartTimestamp: number,
 ) {
   return matchingLines.reduce((total, line) => {
     const baseAmount =
@@ -212,25 +200,7 @@ function getRecurringInvoiceContributionCents(
       return total
     }
 
-    const periodStart = line.period?.start
-    const periodEnd = line.period?.end
-
-    if (
-      typeof periodStart !== 'number' ||
-      typeof periodEnd !== 'number' ||
-      periodEnd <= periodStart
-    ) {
-      return total + baseAmount
-    }
-
-    const overlapStart = Math.max(periodStart, monthStartTimestamp)
-    const overlapEnd = Math.min(periodEnd, nextMonthStartTimestamp)
-
-    if (overlapEnd <= overlapStart) {
-      return total
-    }
-
-    return total + Math.round(baseAmount * ((overlapEnd - overlapStart) / (periodEnd - periodStart)))
+    return total + baseAmount
   }, 0)
 }
 
@@ -417,10 +387,13 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
   }
 
   const now = new Date()
-  const monthStartTimestamp = getMonthStartTimestamp(now)
-  const nextMonthStartTimestamp = getNextMonthStartTimestamp(now)
-  const recurringInvoiceLookbackStartTimestamp = getRecurringInvoiceLookbackStartTimestamp(now)
-  const stripeParams = [['created[gte]', String(monthStartTimestamp)]] as Array<[string, string]>
+  const rollingWindowStartTimestamp = getRollingWindowStartTimestamp(now)
+  const currentTimestamp = Math.floor(now.getTime() / 1000)
+  const annualCostCents = supportConfig.monthlyCostCents * 12
+  const stripeParams = [
+    ['created[gte]', String(rollingWindowStartTimestamp)],
+    ['created[lte]', String(currentTimestamp)],
+  ] as Array<[string, string]>
 
   const [sessions, invoices] = await Promise.all([
     supportConfig.oneTimePriceId
@@ -434,11 +407,7 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
       ? listStripeCollection<StripeInvoice>(
           supportConfig.secretKey,
           'invoices',
-          [
-            ['created[gte]', String(recurringInvoiceLookbackStartTimestamp)],
-            ['status', 'paid'],
-            ['expand[]', 'data.lines.data.price'],
-          ],
+          [...stripeParams, ['status', 'paid'], ['expand[]', 'data.lines.data.price']],
         )
       : Promise.resolve([] as StripeInvoice[]),
   ])
@@ -456,7 +425,7 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
     )
   })
 
-  const monthlyInvoices = invoices.flatMap((invoice) => {
+  const recurringInvoices = invoices.flatMap((invoice) => {
     const invoiceCurrency = invoice.currency?.toLowerCase() ?? supportConfig.currency
     const matchingLines = invoice.lines?.data?.filter(
       (line) => line.price?.id === supportConfig.monthlyPriceId,
@@ -465,8 +434,6 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
     const contributionCents = getRecurringInvoiceContributionCents(
       invoice.amount_paid ?? 0,
       matchingLines,
-      monthStartTimestamp,
-      nextMonthStartTimestamp,
     )
 
     if (
@@ -489,31 +456,36 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
     (total, session) => total + (session.amount_total ?? 0),
     0,
   )
-  const monthlyCents = monthlyInvoices.reduce(
+  const recurringCents = recurringInvoices.reduce(
     (total, invoice) => total + invoice.contributionCents,
     0,
   )
-  const raisedCents = oneTimeCents + monthlyCents
-  const remainingCents = Math.max(supportConfig.monthlyCostCents - raisedCents, 0)
-  const surplusCents = Math.max(raisedCents - supportConfig.monthlyCostCents, 0)
-  const coverageRatio = raisedCents / supportConfig.monthlyCostCents
+  const raisedCents = oneTimeCents + recurringCents
+  const balanceCents = raisedCents - annualCostCents
+  const deficitCents = Math.max(-balanceCents, 0)
+  const surplusCents = Math.max(balanceCents, 0)
+  const coverageRatio = raisedCents / annualCostCents
+  const yearsFunded = raisedCents / annualCostCents
 
   return {
-    monthLabel: getMonthLabel(now),
+    windowLabel: 'Last 12 months',
     currency: supportConfig.currency,
     monthlyCostCents: supportConfig.monthlyCostCents,
+    annualCostCents,
     raisedCents,
-    remainingCents,
+    balanceCents,
+    deficitCents,
     surplusCents,
     oneTimeCents,
-    monthlyCents,
+    recurringCents,
     oneTimeTransactions: oneTimeSessions.length,
-    monthlyTransactions: monthlyInvoices.length,
-    totalTransactions: oneTimeSessions.length + monthlyInvoices.length,
+    recurringTransactions: recurringInvoices.length,
+    totalTransactions: oneTimeSessions.length + recurringInvoices.length,
     coverageRatio,
     coveragePercent: Math.round(coverageRatio * 100),
-    inTheRed: raisedCents < supportConfig.monthlyCostCents,
-    recurringLabel: monthlyInvoices[0]?.recurringLabel ?? 'Recurring support',
+    inTheRed: balanceCents < 0,
+    recurringLabel: recurringInvoices[0]?.recurringLabel ?? 'Recurring support',
+    yearsFunded,
   } satisfies SupportCoverage
 }
 

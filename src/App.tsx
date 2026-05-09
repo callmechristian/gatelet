@@ -64,21 +64,24 @@ type GateUnlockResponse = {
 }
 
 type SupportCoverage = {
-  monthLabel: string
+  windowLabel: string
   currency: string
   monthlyCostCents: number
+  annualCostCents: number
   raisedCents: number
-  remainingCents: number
+  balanceCents: number
+  deficitCents: number
   surplusCents: number
   oneTimeCents: number
-  monthlyCents: number
+  recurringCents: number
   oneTimeTransactions: number
-  monthlyTransactions: number
+  recurringTransactions: number
   totalTransactions: number
   coverageRatio: number
   coveragePercent: number
   inTheRed: boolean
   recurringLabel: string
+  yearsFunded: number
 }
 
 type SupportConfig = {
@@ -299,6 +302,15 @@ const SUPPORT_GATELET_CTA_LABELS = [
   'Finance a little bot friction >',
   'Help maintain botless paperwork >',
   'Keep Gatelet professionally difficult >',
+] as const
+
+const SUPPORT_SURPLUS_GOOSE_LINES = [
+  'The goose has started a reserve pond and is being unbearable about it.',
+  'The goose is waddling around like it invented retained earnings.',
+  'The goose has promoted itself to Chief Fowl Officer.',
+  'The goose says the invoices have finally learned fear.',
+  'The goose is calling this the grain-day fund.',
+  'The goose has become smug enough to budget in honks.',
 ] as const
 
 const AI_QUESTION_OPTIONS = [
@@ -588,33 +600,52 @@ function formatCurrencyAmount(amountCents: number, currency: string) {
   }
 }
 
+function formatSignedCurrencyAmount(amountCents: number, currency: string) {
+  const absoluteLabel = formatCurrencyAmount(Math.abs(amountCents), currency)
+
+  return amountCents < 0 ? `-${absoluteLabel}` : absoluteLabel
+}
+
+function formatYearsFunded(yearsFunded: number) {
+  if (!Number.isFinite(yearsFunded) || yearsFunded <= 0) {
+    return '0 years'
+  }
+
+  const formattedYears = new Intl.NumberFormat('en-US', {
+    maximumFractionDigits: yearsFunded < 10 ? 1 : 0,
+    minimumFractionDigits: yearsFunded < 10 ? 1 : 0,
+  }).format(yearsFunded)
+
+  return `${formattedYears} years`
+}
+
 function formatPaymentCount(count: number, singular: string, plural: string) {
   return `${count} ${count === 1 ? singular : plural}`
 }
 
 function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
+  const surplusGooseLine = useCtaLabel(SUPPORT_SURPLUS_GOOSE_LINES)
   const raisedLabel = formatCurrencyAmount(coverage.raisedCents, coverage.currency)
   const monthlyCostLabel = formatCurrencyAmount(coverage.monthlyCostCents, coverage.currency)
-  const remainingLabel = formatCurrencyAmount(coverage.remainingCents, coverage.currency)
-  const surplusLabel = formatCurrencyAmount(coverage.surplusCents, coverage.currency)
+  const annualCostLabel = formatCurrencyAmount(coverage.annualCostCents, coverage.currency)
+  const balanceLabel = formatSignedCurrencyAmount(coverage.balanceCents, coverage.currency)
   const oneTimeLabel = formatCurrencyAmount(coverage.oneTimeCents, coverage.currency)
-  const recurringContributionLabel = formatCurrencyAmount(coverage.monthlyCents, coverage.currency)
-  const recurringContributionTitle = `${coverage.recurringLabel} contribution`
+  const recurringContributionLabel = formatCurrencyAmount(coverage.recurringCents, coverage.currency)
+  const recurringContributionTitle = `${coverage.recurringLabel} payments`
+  const fundedYearsLabel = formatYearsFunded(coverage.yearsFunded)
   const progressWidth = `${Math.min(Math.max(coverage.coverageRatio, 0), 1) * 100}%`
   const statusTone = coverage.inTheRed ? 'red' : 'green'
-  const statusLabel = coverage.inTheRed ? 'In the red' : 'Costs covered'
-  const headlineAmount = coverage.inTheRed ? remainingLabel : surplusLabel
-  const headlineCopy = coverage.inTheRed
-    ? 'still short this month'
-    : 'ahead of this month\'s costs'
+  const statusLabel = coverage.inTheRed ? 'Negative balance' : 'Goose in profit'
+  const headlineAmount = balanceLabel
+  const headlineCopy = 'rolling 12-month balance'
   const summary = coverage.inTheRed
-    ? `${coverage.coveragePercent}% funded so far. Stripe has recorded ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} contributing to this month.`
-    : `${coverage.coveragePercent}% funded so far. Stripe has recorded ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} contributing to this month, which is suspiciously competent.`
+    ? `${coverage.coveragePercent}% of the annual target has been covered in the last 12 months. Stripe has recorded ${formatPaymentCount(coverage.totalTransactions, 'paid support transaction', 'paid support transactions')} in that window.`
+    : `${coverage.coveragePercent}% of the annual target has been covered in the last 12 months. ${surplusGooseLine} At the current monthly cost, Gatelet is funded for about ${fundedYearsLabel}.`
 
   return (
     <section className={`support-meter support-meter--${statusTone} stack`}>
       <div className="support-meter__topline">
-        <p className="caption">{coverage.monthLabel} funding snapshot</p>
+        <p className="caption">{coverage.windowLabel} balance snapshot</p>
         <span className={`support-meter__status support-meter__status--${statusTone}`}>
           {statusLabel}
         </span>
@@ -632,11 +663,15 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
             <dd>{raisedLabel}</dd>
           </div>
           <div>
-            <dt>Monthly running cost</dt>
+            <dt>12-month cost target</dt>
+            <dd>{annualCostLabel}</dd>
+          </div>
+          <div>
+            <dt>Current monthly cost</dt>
             <dd>{monthlyCostLabel}</dd>
           </div>
           <div>
-            <dt>Stripe payments</dt>
+            <dt>Support transactions</dt>
             <dd>{coverage.totalTransactions}</dd>
           </div>
         </dl>
@@ -661,19 +696,17 @@ function SupportFundingMeter({ coverage }: { coverage: SupportCoverage }) {
           <p className="support-meter__label">{recurringContributionTitle}</p>
           <p className="support-meter__value">{recurringContributionLabel}</p>
           <p className="support-meter__meta">
-            {formatPaymentCount(coverage.monthlyTransactions, 'linked paid invoice', 'linked paid invoices')}
+            {formatPaymentCount(coverage.recurringTransactions, 'linked paid invoice', 'linked paid invoices')}
           </p>
         </div>
 
         <div className="support-meter__split-item">
-          <p className="support-meter__label">
-            {coverage.inTheRed ? 'Still missing' : 'Current surplus'}
-          </p>
-          <p className="support-meter__value">{coverage.inTheRed ? remainingLabel : surplusLabel}</p>
+          <p className="support-meter__label">Balance</p>
+          <p className="support-meter__value">{balanceLabel}</p>
           <p className="support-meter__meta">
             {coverage.inTheRed
-              ? 'This is the part Stripe has not solved yet.'
-              : 'For now, the bills are losing.'}
+              ? `${formatCurrencyAmount(coverage.deficitCents, coverage.currency)} below the 12-month target.`
+              : `${surplusGooseLine} About ${fundedYearsLabel} funded at the current monthly cost.`}
           </p>
         </div>
       </div>
@@ -1427,7 +1460,7 @@ function BuilderPage() {
 
           <p className="helper">
             {isPermanentPath
-              ? 'Permanent paths skip a fixed expiry, but inactive routes are still deleted after 90 days without traffic.'
+              ? 'Permanent paths skip a fixed expiry, but inactive routes are still deleted after 90 days without traffic. These are expensive. Consider supporting us by clicking the button below?'
               : 'Expired gates are deleted during active traffic, and inactive routes age out after 90 days.'}
           </p>
 

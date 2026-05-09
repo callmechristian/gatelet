@@ -66,7 +66,7 @@ describe('support checkout config and session creation', () => {
     })
   })
 
-  it('returns a monthly coverage snapshot based on linked paid Stripe support transactions', async () => {
+  it('returns a rolling 12-month support balance based on linked paid Stripe support transactions', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-05-14T12:00:00Z'))
 
@@ -149,7 +149,7 @@ describe('support checkout config and session creation', () => {
     const response = await onRequestGet(
       createContext({
         GATELET_SUPPORT_CURRENCY: 'eur',
-        GATELET_SUPPORT_MONTHLY_COST_CENTS: '10000',
+        GATELET_SUPPORT_MONTHLY_COST_CENTS: '1000',
         STRIPE_PUBLISHABLE_KEY: 'pk_test_support',
         STRIPE_SECRET_KEY: 'sk_test_support',
         STRIPE_SUPPORT_ONE_TIME_PRICE_ID: 'price_one_time',
@@ -162,42 +162,48 @@ describe('support checkout config and session creation', () => {
       support: {
         recurringLabel: string | null
         coverage: {
-          monthLabel: string
+          windowLabel: string
           currency: string
           monthlyCostCents: number
+          annualCostCents: number
           raisedCents: number
-          remainingCents: number
+          balanceCents: number
+          deficitCents: number
           surplusCents: number
           oneTimeCents: number
-          monthlyCents: number
+          recurringCents: number
           oneTimeTransactions: number
-          monthlyTransactions: number
+          recurringTransactions: number
           totalTransactions: number
           coverageRatio: number
           coveragePercent: number
           inTheRed: boolean
           recurringLabel: string
+          yearsFunded: number
         } | null
       }
     }
 
     expect(payload.support.recurringLabel).toBe('Yearly support')
     expect(payload.support.coverage).toEqual({
-      monthLabel: 'May 2026',
+      windowLabel: 'Last 12 months',
       currency: 'eur',
-      monthlyCostCents: 10000,
+      monthlyCostCents: 1000,
+      annualCostCents: 12000,
       raisedCents: 6000,
-      remainingCents: 4000,
+      balanceCents: -6000,
+      deficitCents: 6000,
       surplusCents: 0,
       oneTimeCents: 2500,
-      monthlyCents: 3500,
+      recurringCents: 3500,
       oneTimeTransactions: 1,
-      monthlyTransactions: 1,
+      recurringTransactions: 1,
       totalTransactions: 2,
-      coverageRatio: 0.6,
-      coveragePercent: 60,
+      coverageRatio: 0.5,
+      coveragePercent: 50,
       inTheRed: true,
       recurringLabel: 'Yearly support',
+      yearsFunded: 0.5,
     })
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/v1/checkout/sessions?'))).toBe(true)
@@ -205,7 +211,7 @@ describe('support checkout config and session creation', () => {
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('/v1/prices/price_monthly'))).toBe(true)
   })
 
-  it('prorates yearly recurring invoices into the current month coverage', async () => {
+  it('adds recurring and one-time payments into the 12-month balance and reports years funded', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-05-14T12:00:00Z'))
 
@@ -214,7 +220,18 @@ describe('support checkout config and session creation', () => {
 
       if (url.includes('/v1/checkout/sessions?')) {
         return createJsonResponse({
-          data: [],
+          data: [
+            {
+              id: 'cs_support_profit',
+              payment_status: 'paid',
+              amount_total: 5000,
+              currency: 'eur',
+              metadata: {
+                source: 'gatelet_support',
+                support_mode: 'one_time',
+              },
+            },
+          ],
           has_more: false,
         })
       }
@@ -229,10 +246,6 @@ describe('support checkout config and session creation', () => {
               lines: {
                 data: [{
                   amount: 12000,
-                  period: {
-                    start: Date.UTC(2026, 0, 1) / 1000,
-                    end: Date.UTC(2027, 0, 1) / 1000,
-                  },
                   price: {
                     id: 'price_yearly',
                     recurring: {
@@ -264,9 +277,10 @@ describe('support checkout config and session creation', () => {
     const response = await onRequestGet(
       createContext({
         GATELET_SUPPORT_CURRENCY: 'eur',
-        GATELET_SUPPORT_MONTHLY_COST_CENTS: '10000',
+        GATELET_SUPPORT_MONTHLY_COST_CENTS: '1000',
         STRIPE_PUBLISHABLE_KEY: 'pk_test_support',
         STRIPE_SECRET_KEY: 'sk_test_support',
+        STRIPE_SUPPORT_ONE_TIME_PRICE_ID: 'price_one_time',
         STRIPE_SUPPORT_RECURRING_PRICE_ID: 'price_yearly',
       }),
     )
@@ -275,17 +289,23 @@ describe('support checkout config and session creation', () => {
       ok: true
       support: {
         coverage: {
-          monthlyCents: number
-          monthlyTransactions: number
+          balanceCents: number
+          surplusCents: number
+          recurringCents: number
+          recurringTransactions: number
           recurringLabel: string
+          yearsFunded: number
         } | null
       }
     }
 
     expect(payload.support.coverage).toMatchObject({
-      monthlyCents: 1019,
-      monthlyTransactions: 1,
+      balanceCents: 5000,
+      surplusCents: 5000,
+      recurringCents: 12000,
+      recurringTransactions: 1,
       recurringLabel: 'Yearly support',
+      yearsFunded: 17 / 12,
     })
   })
 
