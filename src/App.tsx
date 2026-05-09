@@ -366,7 +366,7 @@ function SiteFooter() {
 
 function getAppOrigin() {
   if (typeof window === 'undefined') {
-    return 'https://www.gatelet.com'
+    return 'https://gatelet.app'
   }
 
   return window.location.origin
@@ -2376,10 +2376,10 @@ function AbusePage() {
       <h2>How to report</h2>
       <p>
         Send an email to{' '}
-        <a href="mailto:abuse@gatelet.com">abuse@gatelet.com</a> with the following information:
+        <a href="mailto:abuse@gatelet.app">abuse@gatelet.app</a> with the following information:
       </p>
       <ul>
-        <li>The full gate URL (e.g. https://gatelet.com/your-slug)</li>
+        <li>The full gate URL (e.g. https://gatelet.app/your-slug)</li>
         <li>A brief description of why the gate violates our terms</li>
         <li>Any supporting evidence (screenshot, archived link, etc.)</li>
       </ul>
@@ -2392,7 +2392,7 @@ function AbusePage() {
       <h2>General contact</h2>
       <p>
         For questions unrelated to abuse, you can also reach us at{' '}
-        <a href="mailto:hello@gatelet.com">hello@gatelet.com</a>.
+        <a href="mailto:hello@gatelet.app">hello@gatelet.app</a>.
       </p>
     </LegalPage>
   )

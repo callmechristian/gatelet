@@ -1,0 +1,21 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "gatelet-email-service",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-09",
+  "workers_dev": false,
+  "observability": {
+    "enabled": true
+  },
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": [
+        "hello@gatelet.app",
+        "abuse@gatelet.app",
+        "support@gatelet.app",
+        "noreply@gatelet.app"
+      ]
+    }
+  ]
+}

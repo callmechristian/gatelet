@@ -7,6 +7,12 @@
     "enabled": true
   },
   "upload_source_maps": true,
+  "services": [
+    {
+      "binding": "EMAIL_SERVICE",
+      "service": "gatelet-email-service"
+    }
+  ],
   // Local-first D1 binding for Pages dev. Replace with your real D1 database before deploy.
   "d1_databases": [
     {

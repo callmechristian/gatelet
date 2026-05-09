@@ -30,6 +30,7 @@ npm run lint
 - `src/` contains the builder, public gate shell, and the static support/legal pages.
 - `functions/` contains Cloudflare Pages Functions such as `/api/health`.
 - `migrations/` contains the starting D1 schema for gates, gate links, and access events.
+- `workers/email-service/` contains the dedicated Cloudflare Worker used for outbound email sending through Cloudflare Email Service.
 - `public/_redirects` keeps slug routes on the SPA while preserving API routes.
 - `wrangler.jsonc` is the Cloudflare Pages source of truth for local and deployed configuration.
 
@@ -46,6 +47,7 @@ npm run lint
 - The gate APIs expect a D1 binding named `GATELET_DB`.
 - Local Pages development is prewired to a persisted local D1 database named `gatelet-local`.
 - Replace the synthetic D1 `database_id` in `wrangler.jsonc` with a real D1 database before deploying.
+- Outbound email runs through the separate `gatelet-email-service` Worker, which the Pages app reaches through the `EMAIL_SERVICE` service binding.
 - Failed unlocks only redirect to Gatelet's built-in `/denied` page after 3 consecutive failed verifications for the same gate and requester.
 - CAPTCHA gates require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Password-only gates work once D1 is bound.
@@ -65,6 +67,30 @@ npm run lint
 - `GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX` defaults to `8` failed attempts per gate per client.
 - `GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES` defaults to `15`.
 - Set either `*_MAX` value to `0` to disable that limit.
+
+## Email Service
+
+Gatelet now expects Cloudflare Email Service for outbound email.
+
+1. Onboard `gatelet.app` in Cloudflare Email Sending so Cloudflare provisions the `cf-bounce` DNS records, SPF, DKIM, and DMARC for the domain.
+2. Deploy the email Worker once with `npm run deploy:email`.
+3. Keep the Pages project bound to that Worker through `EMAIL_SERVICE` in `wrangler.jsonc`.
+4. Use `POST /api/email/test` with the admin API key to verify delivery end-to-end.
+
+Example admin-only test call:
+
+```bash
+curl -X POST https://gatelet.app/api/email/test \
+	-H "Authorization: Bearer $GATELET_ADMIN_API_KEY" \
+	-H "Content-Type: application/json" \
+	-d '{
+		"to": "you@example.com",
+		"subject": "Gatelet email delivery test",
+		"message": "If you received this, outbound mail is configured correctly."
+	}'
+```
+
+The email Worker is intentionally not exposed on a public route. Pages Functions reach it only through a service binding, so the public app does not become an open mail relay.
 
 ## Local Phase 1 Flow
 
