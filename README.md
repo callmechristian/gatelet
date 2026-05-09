@@ -158,17 +158,17 @@ GATELET_ADMIN_API_KEY=replace-with-a-long-random-secret
 With that configured, you can create a true permanent gate without using the UI:
 
 ```bash
-curl -X POST http://127.0.0.1:8788/api/gates/admin \
-	-H "Authorization: Bearer $GATELET_ADMIN_API_KEY" \
-	-H "Content-Type: application/json" \
-	-d '{
-		"slug": "evergreen",
-		"mode": "password",
-		"passAction": "reveal",
-		"password": "replace-me",
-		"links": ["https://example.com/forever"]
-	}'
+npm run gate:create:permanent -- --slug evergreen --password replace-me --link https://example.com/forever
 ```
+
+Useful variants:
+
+```bash
+npm run gate:create:permanent -- --slug whatsapp --pass-action redirect --password replace-me --link https://chat.whatsapp.com/example
+npm run gate:create:permanent -- --base-url https://gatelet.app --slug docs --password replace-me --link https://example.com/a --link https://example.com/b
+```
+
+The script reads `GATELET_ADMIN_API_KEY` from your environment and defaults to `http://127.0.0.1:8788` unless you pass `--base-url` or set `GATELET_ADMIN_BASE_URL`.
 
 Admin-created gates bypass the normal 90-day inactivity cleanup and always store `expiresAt` as `null`.
 
