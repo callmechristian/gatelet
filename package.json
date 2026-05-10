@@ -9,6 +9,8 @@
     "dev:pages": "wrangler pages dev public --port 8788 -c wrangler.jsonc",
     "build": "tsc -b && vite build",
     "db:migrate:local": "wrangler d1 migrations apply gatelet-local --local",
+    "db:migrate:prod": "wrangler d1 migrations apply gatelet --remote -c wrangler.jsonc",
+    "db:migrate:prod:list": "wrangler d1 migrations list gatelet --remote -c wrangler.jsonc",
     "gate:create:permanent": "node scripts/create-permanent-gate.mjs",
     "lint": "eslint .",
     "preview": "vite preview",

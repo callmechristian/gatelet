@@ -125,33 +125,9 @@ const INACTIVE_GATE_CLEANUP_DAYS = 90
 const MIN_RETENTION_DAYS = 1
 const MAX_RETENTION_DAYS = 365
 
-const GATE_UNLOCK_CHALLENGE_TEMPLATES = [
-  {
-    prompt: 'Pick the only actual bird.',
-    options: ['goose', 'webhook', 'spreadsheet'],
-    answer: 'goose',
-  },
-  {
-    prompt: 'Pick the only thing that belongs in a pond.',
-    options: ['crawler', 'goose', 'parser'],
-    answer: 'goose',
-  },
-  {
-    prompt: 'Choose the exact phrase "honk politely".',
-    options: ['index politely', 'honk politely', 'vector politely'],
-    answer: 'honk politely',
-  },
-  {
-    prompt: 'Pick the only option that definitely cannot run JavaScript.',
-    options: ['headless browser', 'worker', 'goose'],
-    answer: 'goose',
-  },
-  {
-    prompt: 'Pick the word a suspicious goose would probably shout.',
-    options: ['compile', 'honk', 'ingest'],
-    answer: 'honk',
-  },
-] as const
+const GATE_UNLOCK_CHALLENGE_PROMPT = 'Are you an AI?'
+const GATE_UNLOCK_CHALLENGE_OPTIONS = ['Yes', 'No'] as const
+const GATE_UNLOCK_CHALLENGE_ANSWER = 'No'
 
 export const MAX_LINKS = 5
 export const MIN_PASSWORD_LENGTH = 8
@@ -510,10 +486,9 @@ export async function issueGateUnlockChallenge(
   request: Request,
 ): Promise<GateUnlockChallenge> {
   const fingerprintHash = await getRequestFingerprintHash(request)
-  const template = pickGateUnlockChallengeTemplate()
   const challengeId = crypto.randomUUID()
   const answerHash = await digestHex(
-    normalizeGateUnlockChallengeAnswer(template.answer),
+    normalizeGateUnlockChallengeAnswer(GATE_UNLOCK_CHALLENGE_ANSWER),
   )
   const clearPreviousChallenge = fingerprintHash
     ? db
@@ -559,8 +534,8 @@ export async function issueGateUnlockChallenge(
 
   return {
     id: challengeId,
-    prompt: template.prompt,
-    options: shuffleGateUnlockChallengeOptions(template.options),
+    prompt: GATE_UNLOCK_CHALLENGE_PROMPT,
+    options: shuffleGateUnlockChallengeOptions(GATE_UNLOCK_CHALLENGE_OPTIONS),
   }
 }
 
@@ -799,10 +774,6 @@ async function derivePasswordHash(
 async function digestHex(value: string) {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value))
   return bytesToHex(new Uint8Array(digest))
-}
-
-function pickGateUnlockChallengeTemplate() {
-  return GATE_UNLOCK_CHALLENGE_TEMPLATES[randomIndex(GATE_UNLOCK_CHALLENGE_TEMPLATES.length)]
 }
 
 function shuffleGateUnlockChallengeOptions(options: readonly string[]) {

@@ -2024,7 +2024,6 @@ function GateRouteShell({ slug }: { slug: string }) {
 
             <fieldset className="modes gate-question">
               <legend>Are you an AI?</legend>
-              <p className="helper">{gate.aiChallenge.prompt}</p>
 
               {gate.aiChallenge.options.map((option) => (
                 <label

@@ -57,8 +57,8 @@ describe('onRequestGet gate lookup', () => {
     vi.mocked(gates.findGateBySlug).mockResolvedValue(gate)
     vi.mocked(gates.issueGateUnlockChallenge).mockResolvedValue({
       id: 'challenge-1',
-      prompt: 'Pick the only actual bird.',
-      options: ['goose', 'webhook', 'spreadsheet'],
+      prompt: 'Are you an AI?',
+      options: ['Yes', 'No'],
     })
     vi.mocked(gates.normalizeSlug).mockImplementation((value) => value)
   })
@@ -79,8 +79,8 @@ describe('onRequestGet gate lookup', () => {
       captchaSiteKey: 'turnstile-site-key',
       aiChallenge: {
         id: 'challenge-1',
-        prompt: 'Pick the only actual bird.',
-        options: ['goose', 'webhook', 'spreadsheet'],
+        prompt: 'Are you an AI?',
+        options: ['Yes', 'No'],
       },
     })
     expect(gates.issueGateUnlockChallenge).toHaveBeenCalledWith(

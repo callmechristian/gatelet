@@ -51,8 +51,8 @@ const passwordGate: GateRecord = {
 
 const refreshChallenge = {
   id: 'challenge-2',
-  prompt: 'Pick the only actual bird.',
-  options: ['goose', 'webhook', 'spreadsheet'],
+  prompt: 'Are you an AI?',
+  options: ['Yes', 'No'],
 }
 
 function createRequest() {
@@ -229,7 +229,7 @@ describe('onRequestPost unlock failures', () => {
     vi.mocked(gates.readJsonBody).mockResolvedValue({
       password: 'correct-password',
       challengeId: 'challenge-1',
-      challengeAnswer: 'goose',
+      challengeAnswer: 'No',
     })
     vi.mocked(gates.verifyPassword).mockResolvedValue(true)
     vi.mocked(gates.verifyGateUnlockChallenge).mockResolvedValue(true)
