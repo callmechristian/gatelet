@@ -17,12 +17,7 @@ export type GateletDatabase = {
   batch(statements: D1PreparedStatement[]): Promise<unknown[]>
 }
 
-type ServiceBinding = {
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
-}
-
 export type GateletEnv = {
-  EMAIL_SERVICE?: ServiceBinding
   GATELET_ADMIN_API_KEY?: string
   GATELET_ADSENSE_CLIENT_ID?: string
   GATELET_ADSENSE_DENIED_PRIMARY_SLOT?: string
