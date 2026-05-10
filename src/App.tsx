@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './App.css'
+import { buildPageMetadata } from '../lib/metadata'
 
 type GateMode = 'captcha' | 'password' | 'captcha_password'
 type PassAction = 'reveal' | 'redirect'
@@ -280,6 +281,61 @@ function getSupportReturnState() {
   }
 
   return new URLSearchParams(window.location.search).get('thanks') === '1'
+}
+
+function upsertDocumentMetaTag(
+  attributeName: 'name' | 'property',
+  attributeValue: string,
+  content: string,
+) {
+  const selector = `meta[${attributeName}="${attributeValue}"]`
+  let tag = document.head.querySelector<HTMLMetaElement>(selector)
+
+  if (!tag) {
+    tag = document.createElement('meta')
+    tag.setAttribute(attributeName, attributeValue)
+    document.head.appendChild(tag)
+  }
+
+  tag.setAttribute('content', content)
+}
+
+function upsertCanonicalLink(href: string) {
+  let link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+
+  if (!link) {
+    link = document.createElement('link')
+    link.setAttribute('rel', 'canonical')
+    document.head.appendChild(link)
+  }
+
+  link.setAttribute('href', href)
+}
+
+function useDocumentMetadata(pathname: string) {
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return
+    }
+
+    const metadata = buildPageMetadata(pathname, window.location.origin)
+
+    document.title = metadata.title
+    upsertDocumentMetaTag('name', 'description', metadata.description)
+    upsertDocumentMetaTag('property', 'og:title', metadata.shareTitle)
+    upsertDocumentMetaTag('property', 'og:description', metadata.description)
+    upsertDocumentMetaTag('property', 'og:url', metadata.canonicalUrl)
+    upsertDocumentMetaTag('property', 'og:image', metadata.imageUrl)
+    upsertDocumentMetaTag('property', 'og:image:width', `${metadata.imageWidth}`)
+    upsertDocumentMetaTag('property', 'og:image:height', `${metadata.imageHeight}`)
+    upsertDocumentMetaTag('property', 'og:image:alt', metadata.imageAlt)
+    upsertDocumentMetaTag('name', 'twitter:card', 'summary_large_image')
+    upsertDocumentMetaTag('name', 'twitter:title', metadata.shareTitle)
+    upsertDocumentMetaTag('name', 'twitter:description', metadata.description)
+    upsertDocumentMetaTag('name', 'twitter:image', metadata.imageUrl)
+    upsertDocumentMetaTag('name', 'twitter:image:alt', metadata.imageAlt)
+    upsertCanonicalLink(metadata.canonicalUrl)
+  }, [pathname])
 }
 
 // ── Donation / legal constants ────────────────────────────────────────────────
@@ -2708,7 +2764,10 @@ function SupportPage() {
 }
 
 function App() {
+  const currentPathname = typeof window === 'undefined' ? '/' : window.location.pathname
   const currentRoute = getCurrentRoute()
+
+  useDocumentMetadata(currentPathname)
 
   if (currentRoute === 'denied') {
     return <FailurePage />
