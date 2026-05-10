@@ -5,11 +5,13 @@ import {
   findGateBySlug,
   getFailureRedirectUrl,
   getGateLinks,
+  issueGateUnlockChallenge,
   logAccessEvent,
   normalizeSlug,
   readJsonBody,
   rateLimitResponse,
   shouldRedirectAfterFailedVerification,
+  verifyGateUnlockChallenge,
   verifyPassword,
   verifyTurnstile,
   type GateletEnv,
@@ -18,6 +20,8 @@ import {
 type UnlockGateRequest = {
   password?: unknown
   captchaToken?: unknown
+  challengeId?: unknown
+  challengeAnswer?: unknown
 }
 
 export async function onRequestPost(context: {
@@ -140,6 +144,46 @@ export async function onRequestPost(context: {
         shouldRedirect ? failureRedirectUrl : undefined,
       )
     }
+  }
+
+  const challengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : ''
+  const challengeAnswer =
+    typeof body.challengeAnswer === 'string' ? body.challengeAnswer.trim() : ''
+
+  if (!challengeId || !challengeAnswer) {
+    const challenge = await issueGateUnlockChallenge(db, gate.id, context.request)
+
+    return Response.json(
+      {
+        ok: false,
+        error: 'challenge_required',
+        message: 'Answer the anti-bot question before unlocking.',
+        challenge,
+      },
+      { status: 400 },
+    )
+  }
+
+  const challengeValid = await verifyGateUnlockChallenge(
+    db,
+    gate.id,
+    challengeId,
+    challengeAnswer,
+    context.request,
+  )
+
+  if (!challengeValid) {
+    const challenge = await issueGateUnlockChallenge(db, gate.id, context.request)
+
+    return Response.json(
+      {
+        ok: false,
+        error: 'challenge_invalid',
+        message: 'That answer missed the anti-bot prompt. Try the fresh one below.',
+        challenge,
+      },
+      { status: 401 },
+    )
   }
 
   const links = await getGateLinks(db, gate.id)

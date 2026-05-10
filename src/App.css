@@ -543,8 +543,12 @@
   color: var(--ink);
 }
 
+.gate-question .helper {
+  width: 100%;
+}
+
 .gate-question .mode {
-  min-width: 92px;
+  min-width: 124px;
 }
 
 .gate-head h1 {

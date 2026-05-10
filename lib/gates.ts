@@ -60,6 +60,12 @@ type GateLinkRow = {
   destination_url: string
 }
 
+type GateUnlockChallengeRow = {
+  id: string
+  answer_hash: string
+  fingerprint_hash: string | null
+}
+
 type CountRow = {
   total: number | string
 }
@@ -97,6 +103,12 @@ export type GateRecord = {
   expiresAt: string | null
 }
 
+export type GateUnlockChallenge = {
+  id: string
+  prompt: string
+  options: string[]
+}
+
 const encoder = new TextEncoder()
 const PASSWORD_ITERATIONS = 120000
 const PASSWORD_KEY_LENGTH = 256
@@ -106,14 +118,43 @@ const DEFAULT_CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX = 8
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
 const FAILURE_REDIRECT_CONSECUTIVE_THRESHOLD = 3
+const GATE_UNLOCK_CHALLENGE_WINDOW_MINUTES = 10
 const DEFAULT_RETENTION_DAYS = 30
 const PERMANENT_RETENTION_VALUE = 'permanent'
 const INACTIVE_GATE_CLEANUP_DAYS = 90
 const MIN_RETENTION_DAYS = 1
 const MAX_RETENTION_DAYS = 365
 
+const GATE_UNLOCK_CHALLENGE_TEMPLATES = [
+  {
+    prompt: 'Pick the only actual bird.',
+    options: ['goose', 'webhook', 'spreadsheet'],
+    answer: 'goose',
+  },
+  {
+    prompt: 'Pick the only thing that belongs in a pond.',
+    options: ['crawler', 'goose', 'parser'],
+    answer: 'goose',
+  },
+  {
+    prompt: 'Choose the exact phrase "honk politely".',
+    options: ['index politely', 'honk politely', 'vector politely'],
+    answer: 'honk politely',
+  },
+  {
+    prompt: 'Pick the only option that definitely cannot run JavaScript.',
+    options: ['headless browser', 'worker', 'goose'],
+    answer: 'goose',
+  },
+  {
+    prompt: 'Pick the word a suspicious goose would probably shout.',
+    options: ['compile', 'honk', 'ingest'],
+    answer: 'honk',
+  },
+] as const
+
 export const MAX_LINKS = 5
-export const MIN_PASSWORD_LENGTH = 4
+export const MIN_PASSWORD_LENGTH = 8
 export const MIN_SLUG_LENGTH = 3
 export const MAX_SLUG_LENGTH = 64
 export const RESERVED_SLUGS = new Set(['api', 'abuse', 'denied', 'privacy', 'support', 'terms'])
@@ -463,6 +504,110 @@ export async function recordCreateAttempt(db: GateletDatabase, request: Request)
     .run()
 }
 
+export async function issueGateUnlockChallenge(
+  db: GateletDatabase,
+  gateId: string,
+  request: Request,
+): Promise<GateUnlockChallenge> {
+  const fingerprintHash = await getRequestFingerprintHash(request)
+  const template = pickGateUnlockChallengeTemplate()
+  const challengeId = crypto.randomUUID()
+  const answerHash = await digestHex(
+    normalizeGateUnlockChallengeAnswer(template.answer),
+  )
+  const clearPreviousChallenge = fingerprintHash
+    ? db
+        .prepare(
+          `DELETE FROM gate_unlock_challenges
+           WHERE gate_id = ?
+             AND fingerprint_hash = ?`,
+        )
+        .bind(gateId, fingerprintHash)
+    : db
+        .prepare(
+          `DELETE FROM gate_unlock_challenges
+           WHERE gate_id = ?
+             AND fingerprint_hash IS NULL`,
+        )
+        .bind(gateId)
+
+  await db.batch([
+    db.prepare(
+      `DELETE FROM gate_unlock_challenges
+       WHERE expires_at <= CURRENT_TIMESTAMP`,
+    ),
+    clearPreviousChallenge,
+    db
+      .prepare(
+        `INSERT INTO gate_unlock_challenges (
+           id,
+           gate_id,
+           fingerprint_hash,
+           answer_hash,
+           expires_at
+         )
+         VALUES (?, ?, ?, ?, datetime('now', ?))`,
+      )
+      .bind(
+        challengeId,
+        gateId,
+        fingerprintHash,
+        answerHash,
+        `+${GATE_UNLOCK_CHALLENGE_WINDOW_MINUTES} minutes`,
+      ),
+  ])
+
+  return {
+    id: challengeId,
+    prompt: template.prompt,
+    options: shuffleGateUnlockChallengeOptions(template.options),
+  }
+}
+
+export async function verifyGateUnlockChallenge(
+  db: GateletDatabase,
+  gateId: string,
+  challengeId: string,
+  challengeAnswer: string,
+  request: Request,
+) {
+  const row = await db
+    .prepare(
+      `SELECT id, answer_hash, fingerprint_hash
+       FROM gate_unlock_challenges
+       WHERE id = ?
+         AND gate_id = ?
+         AND expires_at > CURRENT_TIMESTAMP
+       LIMIT 1`,
+    )
+    .bind(challengeId, gateId)
+    .first<GateUnlockChallengeRow>()
+
+  if (!row) {
+    return false
+  }
+
+  const fingerprintHash = await getRequestFingerprintHash(request)
+
+  if ((row.fingerprint_hash ?? null) !== (fingerprintHash ?? null)) {
+    return false
+  }
+
+  const answerHash = await digestHex(
+    normalizeGateUnlockChallengeAnswer(challengeAnswer),
+  )
+
+  await db
+    .prepare(
+      `DELETE FROM gate_unlock_challenges
+       WHERE id = ?`,
+    )
+    .bind(row.id)
+    .run()
+
+  return constantTimeEqual(hexToBytes(row.answer_hash), hexToBytes(answerHash))
+}
+
 export async function logAccessEvent(
   db: GateletDatabase,
   gateId: string,
@@ -654,6 +799,39 @@ async function derivePasswordHash(
 async function digestHex(value: string) {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value))
   return bytesToHex(new Uint8Array(digest))
+}
+
+function pickGateUnlockChallengeTemplate() {
+  return GATE_UNLOCK_CHALLENGE_TEMPLATES[randomIndex(GATE_UNLOCK_CHALLENGE_TEMPLATES.length)]
+}
+
+function shuffleGateUnlockChallengeOptions(options: readonly string[]) {
+  const shuffled = [...options]
+
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = randomIndex(index + 1)
+    const nextValue = shuffled[index]
+
+    shuffled[index] = shuffled[swapIndex]
+    shuffled[swapIndex] = nextValue
+  }
+
+  return shuffled
+}
+
+function normalizeGateUnlockChallengeAnswer(value: string) {
+  return value.trim().toLowerCase()
+}
+
+function randomIndex(maxExclusive: number) {
+  if (maxExclusive <= 1) {
+    return 0
+  }
+
+  const randomValue = new Uint32Array(1)
+  crypto.getRandomValues(randomValue)
+
+  return randomValue[0] % maxExclusive
 }
 
 async function getRequestFingerprintHash(request: Request) {

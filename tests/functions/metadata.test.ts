@@ -16,6 +16,7 @@ describe('buildPageMetadata', () => {
         'Gatelet social preview card showing a branded gate panel with CAPTCHA, password, and redirect markers.',
       imageWidth: 1200,
       imageHeight: 630,
+      robotsDirective: null,
     })
   })
 
@@ -30,12 +31,27 @@ describe('buildPageMetadata', () => {
       imageAlt: 'Gatelet social preview for /office-hours.',
       imageWidth: 1200,
       imageHeight: 630,
+      robotsDirective: 'noindex, nofollow, noarchive',
+    })
+  })
+
+  it('returns noindex metadata for the denied page', () => {
+    expect(buildPageMetadata('/denied', 'https://gatelet.app')).toEqual({
+      title: 'Access Denied | Gatelet',
+      shareTitle: 'Access Denied',
+      description: 'Gatelet blocked access after repeated failed verification attempts.',
+      canonicalUrl: 'https://gatelet.app/denied',
+      imageUrl: 'https://gatelet.app/og-image.png',
+      imageAlt: 'Gatelet social preview for Access Denied.',
+      imageWidth: 1200,
+      imageHeight: 630,
+      robotsDirective: 'noindex, nofollow, noarchive',
     })
   })
 })
 
 describe('onRequestGet metadata rewriting', () => {
-  it('rewrites HTML title and social tags for slug routes', async () => {
+  it('rewrites HTML title, social tags, and robots directives for slug routes', async () => {
     const response = await onRequestGet({
       request: new Request('https://gatelet.app/office-hours'),
       next: async () =>
@@ -65,10 +81,14 @@ describe('onRequestGet metadata rewriting', () => {
 
     const html = await response.text()
 
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex, nofollow, noarchive')
     expect(html).toContain('<title>/office-hours | Gatelet</title>')
     expect(html).toContain('<meta property="og:title" content="/office-hours" />')
     expect(html).toContain(
       '<meta name="description" content="Protected Gatelet link at /office-hours. Complete the configured checks to unlock the destination." />',
+    )
+    expect(html).toContain(
+      '<meta name="robots" content="noindex, nofollow, noarchive" />',
     )
     expect(html).toContain(
       '<meta property="og:url" content="https://gatelet.app/office-hours" />',
@@ -109,5 +129,32 @@ describe('onRequestGet metadata rewriting', () => {
 
     expect(await response.text()).toBe('png-bytes')
     expect(response.headers.get('content-type')).toBe('image/png')
+  })
+
+  it('keeps the homepage crawlable without robots suppression headers', async () => {
+    const response = await onRequestGet({
+      request: new Request('https://gatelet.app/'),
+      next: async () =>
+        new Response(
+          `<!doctype html>
+<html lang="en">
+  <head>
+    <title>Gatelet</title>
+  </head>
+  <body></body>
+</html>`,
+          {
+            headers: {
+              'content-type': 'text/html; charset=utf-8',
+              'X-Robots-Tag': 'noindex',
+            },
+          },
+        ),
+    })
+
+    const html = await response.text()
+
+    expect(response.headers.get('X-Robots-Tag')).toBeNull()
+    expect(html).not.toContain('<meta name="robots"')
   })
 })

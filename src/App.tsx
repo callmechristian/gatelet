@@ -10,6 +10,13 @@ type ApiError = {
   error: string
   message: string
   redirectUrl?: string
+  challenge?: GateUnlockChallenge
+}
+
+type GateUnlockChallenge = {
+  id: string
+  prompt: string
+  options: string[]
 }
 
 type CreatedGate = {
@@ -51,6 +58,7 @@ type PublicGate = {
   captchaConfigured: boolean
   captchaSiteKey: string | null
   failureRedirectUrl: string
+  aiChallenge: GateUnlockChallenge
 }
 
 type GateLookupResponse = {
@@ -367,11 +375,6 @@ const SUPPORT_SURPLUS_GOOSE_LINES = [
 const SUPPORT_BALANCE_MILESTONES = [1, 2, 5, 25] as const
 const SUPPORT_BALANCE_AXIS_MAX_YEARS = 25
 
-const AI_QUESTION_OPTIONS = [
-  { value: 'no', label: 'No' },
-  { value: 'yes', label: 'Yes' },
-] as const
-
 function pickCtaLabel(labels: readonly string[]) {
   if (!globalThis.crypto?.getRandomValues) {
     return labels[0]
@@ -405,6 +408,8 @@ function SiteFooter() {
           Support Gatelet
         </a>
       </span>
+      <span className="footer-sep" aria-hidden="true">·</span>
+      <a href="/">Create your own Gate</a>
       <span className="footer-sep" aria-hidden="true">·</span>
       <a href="/privacy">Privacy</a>
       <span className="footer-sep" aria-hidden="true">·</span>
@@ -1020,7 +1025,7 @@ function BuilderPage() {
   const requiresPassword = mode !== 'captcha'
   const passAction: PassAction = 'reveal'
   const canAddMoreLinks = linkInputs.length < MAX_LINKS
-  const passwordReady = !requiresPassword || password.trim().length >= 4
+  const passwordReady = !requiresPassword || password.trim().length >= 8
   const createCaptchaRequired = createCaptchaConfigured && createCaptchaSiteKey.length > 0
   const createCaptchaReady = !createCaptchaRequired || createCaptchaToken.trim().length > 0
   const createCaptchaMessage =
@@ -1582,8 +1587,12 @@ function BuilderPage() {
                   resetCreationState()
                   setPassword(event.target.value)
                 }}
-                placeholder="At least 4 characters"
+                placeholder="At least 8 characters"
               />
+              <p className="helper">
+                Use at least 8 characters. A short passphrase is better than a single obvious
+                word.
+              </p>
             </div>
           ) : null}
 
@@ -1667,7 +1676,7 @@ function BuilderPage() {
           ) : null}
 
           {!passwordReady ? (
-            <p className="notice notice--error">Password required for this mode.</p>
+            <p className="notice notice--error">Password must be at least 8 characters.</p>
           ) : null}
 
           <ul className="link-list">
@@ -1709,7 +1718,7 @@ function GateRouteShell({ slug }: { slug: string }) {
     'idle',
   )
   const [gate, setGate] = useState<PublicGate | null>(null)
-  const [aiAnswer, setAiAnswer] = useState<'yes' | 'no' | null>(null)
+  const [challengeAnswer, setChallengeAnswer] = useState('')
   const [password, setPassword] = useState('')
   const [links, setLinks] = useState<string[]>([])
   const [message, setMessage] = useState('')
@@ -1755,7 +1764,7 @@ function GateRouteShell({ slug }: { slug: string }) {
       setGateState('loading')
       setUnlockState('idle')
       setGate(null)
-      setAiAnswer(null)
+      setChallengeAnswer('')
       setLinks([])
       setPassword('')
       setCaptchaToken('')
@@ -1922,6 +1931,8 @@ function GateRouteShell({ slug }: { slug: string }) {
           body: JSON.stringify({
             captchaToken: requiresCaptcha ? captchaToken.trim() : undefined,
             password: requiresPassword ? password.trim() : undefined,
+            challengeId: gate.aiChallenge.id,
+            challengeAnswer,
           }),
         },
       )
@@ -1935,6 +1946,18 @@ function GateRouteShell({ slug }: { slug: string }) {
 
         setUnlockState('idle')
         setLinks([])
+
+        if ((payload as ApiError | null)?.challenge) {
+          setGate((currentGate) =>
+            currentGate
+              ? {
+                  ...currentGate,
+                  aiChallenge: (payload as ApiError).challenge as GateUnlockChallenge,
+                }
+              : currentGate,
+          )
+          setChallengeAnswer('')
+        }
 
         if (requiresCaptcha) {
           resetCaptchaWidget()
@@ -1968,28 +1991,13 @@ function GateRouteShell({ slug }: { slug: string }) {
     gateState === 'ready' &&
     unlockState !== 'submitting' &&
     unlockState !== 'success' &&
-    aiAnswer === 'no' &&
+    challengeAnswer.trim().length > 0 &&
     (!requiresCaptcha || Boolean(gate?.captchaConfigured && captchaToken.trim())) &&
     (!requiresPassword || password.trim().length > 0)
   const authTypes = [
     ...(requiresCaptcha ? ['CAPTCHA'] : []),
     ...(requiresPassword ? ['Password'] : []),
   ]
-
-  function handleAiAnswerChange(answer: 'yes' | 'no') {
-    setAiAnswer(answer)
-
-    if (answer === 'yes' && gate?.failureRedirectUrl) {
-      window.location.assign(gate.failureRedirectUrl)
-    }
-  }
-
-  const aiAnswerMessage =
-    aiAnswer === null
-      ? 'Required.'
-      : aiAnswer === 'yes'
-        ? 'Bold answer.'
-        : 'That is what they all say.'
 
   return (
     <div className="screen screen--support">
@@ -2016,25 +2024,24 @@ function GateRouteShell({ slug }: { slug: string }) {
 
             <fieldset className="modes gate-question">
               <legend>Are you an AI?</legend>
+              <p className="helper">{gate.aiChallenge.prompt}</p>
 
-              {AI_QUESTION_OPTIONS.map((option) => (
+              {gate.aiChallenge.options.map((option) => (
                 <label
-                  key={option.value}
-                  className={`mode ${aiAnswer === option.value ? 'mode--active' : ''}`}
+                  key={option}
+                  className={`mode ${challengeAnswer === option ? 'mode--active' : ''}`}
                 >
                   <input
                     type="radio"
-                    name="route-ai-answer"
-                    value={option.value}
-                    checked={aiAnswer === option.value}
-                    onChange={() => handleAiAnswerChange(option.value)}
+                    name="route-ai-challenge"
+                    value={option}
+                    checked={challengeAnswer === option}
+                    onChange={() => setChallengeAnswer(option)}
                   />
-                  <span>{option.label}</span>
+                  <span>{option}</span>
                 </label>
               ))}
             </fieldset>
-
-            <p className="helper">{aiAnswerMessage}</p>
 
             {requiresPassword ? (
               <div className="field">

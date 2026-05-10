@@ -226,4 +226,29 @@ describe('onRequestPost public gate creation rate limiting', () => {
     })
     expect(state.createAttempts).toHaveLength(1)
   })
+
+  it('rejects public create passwords shorter than eight characters', async () => {
+    const { db, state } = createDatabase()
+
+    const response = await onRequestPost(
+      createContext(
+        db,
+        createRequest({
+          slug: 'short-pass',
+          mode: 'password',
+          password: '1234567',
+          links: ['https://example.test/short-pass'],
+        }),
+      ),
+    )
+    const payload = (await response.json()) as Record<string, unknown>
+
+    expect(response.status).toBe(400)
+    expect(payload).toMatchObject({
+      ok: false,
+      error: 'invalid_password',
+      message: 'Password must be at least 8 characters.',
+    })
+    expect(state.createAttempts).toHaveLength(1)
+  })
 })

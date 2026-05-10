@@ -7,12 +7,14 @@ export type PageMetadata = {
   imageAlt: string
   imageWidth: number
   imageHeight: number
+  robotsDirective: string | null
 }
 
 const DEFAULT_SITE_ORIGIN = 'https://gatelet.app'
 const SHARE_IMAGE_PATH = '/og-image.png'
 const SHARE_IMAGE_WIDTH = 1200
 const SHARE_IMAGE_HEIGHT = 630
+const PRIVATE_ROUTE_ROBOTS_DIRECTIVE = 'noindex, nofollow, noarchive'
 
 const HOME_TITLE = 'Gatelet | Gate Links Behind CAPTCHA or Password'
 const HOME_DESCRIPTION =
@@ -26,6 +28,7 @@ const STATIC_ROUTE_METADATA: Record<
     title: string
     shareTitle?: string
     description: string
+    robotsDirective?: string | null
   }
 > = {
   '': {
@@ -56,6 +59,7 @@ const STATIC_ROUTE_METADATA: Record<
     title: 'Access Denied | Gatelet',
     shareTitle: 'Access Denied',
     description: 'Gatelet blocked access after repeated failed verification attempts.',
+    robotsDirective: PRIVATE_ROUTE_ROBOTS_DIRECTIVE,
   },
 }
 
@@ -102,6 +106,7 @@ export function buildPageMetadata(pathname: string, origin = DEFAULT_SITE_ORIGIN
       imageAlt: buildImageAlt(staticRoute.shareTitle ?? staticRoute.title),
       imageWidth: SHARE_IMAGE_WIDTH,
       imageHeight: SHARE_IMAGE_HEIGHT,
+      robotsDirective: staticRoute.robotsDirective ?? null,
     }
   }
 
@@ -118,6 +123,7 @@ export function buildPageMetadata(pathname: string, origin = DEFAULT_SITE_ORIGIN
       imageAlt: HOME_IMAGE_ALT,
       imageWidth: SHARE_IMAGE_WIDTH,
       imageHeight: SHARE_IMAGE_HEIGHT,
+      robotsDirective: null,
     }
   }
 
@@ -130,5 +136,6 @@ export function buildPageMetadata(pathname: string, origin = DEFAULT_SITE_ORIGIN
     imageAlt: buildImageAlt(slugPath),
     imageWidth: SHARE_IMAGE_WIDTH,
     imageHeight: SHARE_IMAGE_HEIGHT,
+    robotsDirective: PRIVATE_ROUTE_ROBOTS_DIRECTIVE,
   }
 }

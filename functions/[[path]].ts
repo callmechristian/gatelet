@@ -70,6 +70,11 @@ function injectPageMetadata(html: string, request: Request) {
   nextHtml = upsertMetaTag(nextHtml, 'name', 'twitter:description', metadata.description)
   nextHtml = upsertMetaTag(nextHtml, 'name', 'twitter:image', metadata.imageUrl)
   nextHtml = upsertMetaTag(nextHtml, 'name', 'twitter:image:alt', metadata.imageAlt)
+
+  if (metadata.robotsDirective) {
+    nextHtml = upsertMetaTag(nextHtml, 'name', 'robots', metadata.robotsDirective)
+  }
+
   nextHtml = upsertCanonicalLink(nextHtml, metadata.canonicalUrl)
 
   return nextHtml
@@ -85,6 +90,15 @@ export async function onRequestGet(context: HtmlRequestContext) {
 
   const html = await response.text()
   const headers = new Headers(response.headers)
+  const url = new URL(context.request.url)
+  const metadata = buildPageMetadata(url.pathname, url.origin)
+
+  if (metadata.robotsDirective) {
+    headers.set('X-Robots-Tag', metadata.robotsDirective)
+  } else {
+    headers.delete('X-Robots-Tag')
+  }
+
   headers.delete('content-length')
 
   return new Response(injectPageMetadata(html, context.request), {

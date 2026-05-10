@@ -3,6 +3,7 @@ import {
   errorResponse,
   findGateBySlug,
   getFailureRedirectUrl,
+  issueGateUnlockChallenge,
   normalizeSlug,
   type GateletEnv,
 } from '../../../lib/gates'
@@ -47,6 +48,7 @@ export async function onRequestGet(context: {
     ? Boolean(context.env.TURNSTILE_SECRET_KEY?.trim() && turnstileSiteKey)
     : false
   const failureRedirectUrl = getFailureRedirectUrl(context.request)
+  const aiChallenge = await issueGateUnlockChallenge(db, gate.id, context.request)
 
   return Response.json({
     ok: true,
@@ -60,6 +62,7 @@ export async function onRequestGet(context: {
       captchaConfigured,
       captchaSiteKey: captchaConfigured ? turnstileSiteKey : null,
       failureRedirectUrl,
+      aiChallenge,
     },
   })
 }

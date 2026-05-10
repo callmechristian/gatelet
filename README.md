@@ -51,6 +51,8 @@ npm run dev
 ## Runtime Notes
 
 - `GATELET_DB` is required for gate APIs.
+- Public create abuse is explicitly locked at `5` attempts per fingerprint per `60` minutes.
+- Failed unlock abuse is explicitly locked at `8` failures per gate and fingerprint per `15` minutes.
 - CAPTCHA modes require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
 - Stripe support checkout is enabled only when the Stripe keys and price IDs are configured.
 - The built-in denied page can render AdSense slots when the AdSense env vars are configured.

@@ -11,10 +11,12 @@ vi.mock('../../lib/gates', async (importOriginal) => {
     deleteExpiredGates: vi.fn(),
     findGateBySlug: vi.fn(),
     getGateLinks: vi.fn(),
+    issueGateUnlockChallenge: vi.fn(),
     logAccessEvent: vi.fn(),
     normalizeSlug: vi.fn(),
     readJsonBody: vi.fn(),
     shouldRedirectAfterFailedVerification: vi.fn(),
+    verifyGateUnlockChallenge: vi.fn(),
     verifyPassword: vi.fn(),
     verifyTurnstile: vi.fn(),
   }
@@ -45,6 +47,12 @@ const passwordGate: GateRecord = {
   status: 'active',
   linkCount: 1,
   expiresAt: null,
+}
+
+const refreshChallenge = {
+  id: 'challenge-2',
+  prompt: 'Pick the only actual bird.',
+  options: ['goose', 'webhook', 'spreadsheet'],
 }
 
 function createRequest() {
@@ -82,10 +90,12 @@ describe('onRequestPost unlock failures', () => {
     vi.mocked(gates.deleteExpiredGates).mockResolvedValue(undefined)
     vi.mocked(gates.findGateBySlug).mockResolvedValue(captchaGate)
     vi.mocked(gates.getGateLinks).mockResolvedValue(['https://example.test/destination'])
+    vi.mocked(gates.issueGateUnlockChallenge).mockResolvedValue(refreshChallenge)
     vi.mocked(gates.logAccessEvent).mockResolvedValue(undefined)
     vi.mocked(gates.normalizeSlug).mockImplementation((value) => value)
     vi.mocked(gates.readJsonBody).mockResolvedValue({ captchaToken: 'bad-token' })
     vi.mocked(gates.shouldRedirectAfterFailedVerification).mockResolvedValue(false)
+    vi.mocked(gates.verifyGateUnlockChallenge).mockResolvedValue(true)
     vi.mocked(gates.verifyPassword).mockResolvedValue(false)
     vi.mocked(gates.verifyTurnstile).mockResolvedValue(false)
   })
@@ -172,5 +182,71 @@ describe('onRequestPost unlock failures', () => {
       message: 'Too many failed attempts for this gate. Try again later.',
       redirectUrl: 'https://gatelet.test/denied',
     })
+  })
+
+  it('requires the anti-bot challenge before unlocking', async () => {
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
+    vi.mocked(gates.readJsonBody).mockResolvedValue({ password: 'correct-password' })
+    vi.mocked(gates.verifyPassword).mockResolvedValue(true)
+
+    const response = await onRequestPost(createContext())
+    const payload = (await response.json()) as Record<string, unknown>
+
+    expect(response.status).toBe(400)
+    expect(payload).toEqual({
+      ok: false,
+      error: 'challenge_required',
+      message: 'Answer the anti-bot question before unlocking.',
+      challenge: refreshChallenge,
+    })
+    expect(gates.verifyGateUnlockChallenge).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the anti-bot challenge after a wrong answer', async () => {
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
+    vi.mocked(gates.readJsonBody).mockResolvedValue({
+      password: 'correct-password',
+      challengeId: 'challenge-1',
+      challengeAnswer: 'crawler',
+    })
+    vi.mocked(gates.verifyPassword).mockResolvedValue(true)
+    vi.mocked(gates.verifyGateUnlockChallenge).mockResolvedValue(false)
+
+    const response = await onRequestPost(createContext())
+    const payload = (await response.json()) as Record<string, unknown>
+
+    expect(response.status).toBe(401)
+    expect(payload).toEqual({
+      ok: false,
+      error: 'challenge_invalid',
+      message: 'That answer missed the anti-bot prompt. Try the fresh one below.',
+      challenge: refreshChallenge,
+    })
+  })
+
+  it('reveals links after a valid anti-bot answer', async () => {
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
+    vi.mocked(gates.readJsonBody).mockResolvedValue({
+      password: 'correct-password',
+      challengeId: 'challenge-1',
+      challengeAnswer: 'goose',
+    })
+    vi.mocked(gates.verifyPassword).mockResolvedValue(true)
+    vi.mocked(gates.verifyGateUnlockChallenge).mockResolvedValue(true)
+
+    const response = await onRequestPost(createContext())
+    const payload = (await response.json()) as Record<string, unknown>
+
+    expect(response.status).toBe(200)
+    expect(payload).toEqual({
+      ok: true,
+      links: ['https://example.test/destination'],
+    })
+    expect(gates.logAccessEvent).toHaveBeenCalledWith(
+      database,
+      'gate-1',
+      'reveal',
+      expect.any(Request),
+    )
   })
 })
