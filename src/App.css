@@ -575,6 +575,14 @@
 
 .turnstile-container {
   min-height: 66px;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.turnstile-container > div,
+.turnstile-container iframe {
+  max-width: 100%;
 }
 
 .card--checkpoint .caption,

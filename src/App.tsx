@@ -130,6 +130,7 @@ type DeniedConfigResponse = {
 
 type TurnstileRenderOptions = {
   sitekey: string
+  size?: 'normal' | 'compact' | 'flexible'
   theme?: 'auto' | 'light' | 'dark'
   callback?: (token: string) => void
   'expired-callback'?: () => void
@@ -1228,6 +1229,7 @@ function BuilderPage() {
 
         const widgetId = turnstile.render(createTurnstileContainerRef.current, {
           sitekey: createCaptchaSiteKey,
+          size: 'flexible',
           theme: 'light',
           callback: (token) => {
             if (cancelled) {
@@ -1846,6 +1848,7 @@ function GateRouteShell({ slug }: { slug: string }) {
 
         const widgetId = turnstile.render(turnstileContainerRef.current, {
           sitekey: turnstileSiteKey,
+          size: 'flexible',
           theme: 'light',
           callback: (token) => {
             if (cancelled) {

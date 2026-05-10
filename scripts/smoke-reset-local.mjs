@@ -18,7 +18,7 @@ function runCleanup() {
       tempDir = await mkdtemp(join(tmpdir(), 'gatelet-smoke-'))
       const sqlFilePath = join(tempDir, 'cleanup.sql')
       await writeFile(sqlFilePath, `${cleanupSql}\n`, 'utf8')
-      const command = `npx wrangler d1 execute gatelet-local --local --file "${sqlFilePath}"`
+      const command = `npx wrangler d1 execute gatelet --local -c wrangler.jsonc --file "${sqlFilePath}"`
 
       const child = spawn(
         command,

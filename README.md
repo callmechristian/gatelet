@@ -34,6 +34,7 @@ npm run lint
 npm run preview:cf
 npm run smoke:prodlike:local
 npm run gate:create:permanent -- --slug evergreen --password replace-me --link https://example.com
+npm run gate:seed:local-dev
 ```
 
 ## Local Dev
@@ -42,11 +43,13 @@ npm run gate:create:permanent -- --slug evergreen --password replace-me --link h
 npm install
 npm run db:migrate:local
 npm run dev
+npm run gate:seed:local-dev
 ```
 
 - Vite app: `http://127.0.0.1:5173`
 - Local Pages runtime: `http://127.0.0.1:8788`
 - Built production-like preview: `npm run preview:cf`
+- `npm run gate:seed:local-dev` refreshes `/dev-gate` in local D1 and prints both the Vite and Pages URLs plus the local password.
 
 ## Runtime Notes
 

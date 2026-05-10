@@ -1,4 +1,46 @@
 import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+
+const LOCAL_DEV_VARS_PATH = new URL('../.dev.vars', import.meta.url)
+
+function readLocalDevVars() {
+  if (!existsSync(LOCAL_DEV_VARS_PATH)) {
+    return {}
+  }
+
+  const content = readFileSync(LOCAL_DEV_VARS_PATH, 'utf8')
+  const values = {}
+
+  for (const rawLine of content.split(/\r?\n/g)) {
+    const line = rawLine.trim()
+
+    if (!line || line.startsWith('#')) {
+      continue
+    }
+
+    const separatorIndex = line.indexOf('=')
+
+    if (separatorIndex <= 0) {
+      continue
+    }
+
+    const key = line.slice(0, separatorIndex).trim()
+    const value = line.slice(separatorIndex + 1).trim()
+
+    if (!key) {
+      continue
+    }
+
+    values[key] = value.replace(/^("|')(.*)\1$/u, '$2')
+  }
+
+  return values
+}
+
+const configEnv = {
+  ...readLocalDevVars(),
+  ...process.env,
+}
 
 const DEFAULT_BASE_URL = process.env.GATELET_SMOKE_BASE_URL?.trim() || 'http://127.0.0.1:8788'
 const DEFAULT_CREATE_CAPTCHA_TOKEN =
@@ -21,6 +63,7 @@ Options:
 Environment variables:
   GATELET_SMOKE_BASE_URL
   GATELET_SMOKE_CREATE_CAPTCHA_TOKEN
+  GATELET_ADMIN_API_KEY                    Optional; required only for admin-only redirect smoke coverage.
 `)
 }
 
@@ -187,6 +230,21 @@ async function createGate(baseUrl, body, requestHeaders, expectedStatus = 201) {
   return payload
 }
 
+async function createAdminGate(baseUrl, body, requestHeaders, adminApiKey, expectedStatus = 201) {
+  const { response, payload } = await requestJson(baseUrl, '/api/gates/admin', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${adminApiKey}`,
+    },
+    body: JSON.stringify(body),
+  }, requestHeaders)
+
+  assertStatus(response, expectedStatus, `Create admin gate for ${String(body.slug ?? 'unknown')}`)
+  assertJsonObject(payload, `Create admin gate for ${String(body.slug ?? 'unknown')}`)
+
+  return payload
+}
+
 async function getGate(baseUrl, slug, requestHeaders) {
   const { response, payload } = await requestJson(
     baseUrl,
@@ -201,10 +259,24 @@ async function getGate(baseUrl, slug, requestHeaders) {
   return payload.gate
 }
 
+async function buildUnlockRequestBody(baseUrl, slug, body, requestHeaders) {
+  const gate = await getGate(baseUrl, slug, requestHeaders)
+
+  ensure(gate.aiChallenge?.id, `Get gate metadata for ${slug}: missing aiChallenge id.`)
+  ensure(gate.aiChallenge?.prompt === 'Are you an AI?', `Get gate metadata for ${slug}: unexpected aiChallenge prompt.`)
+
+  return {
+    ...body,
+    challengeId: gate.aiChallenge.id,
+    challengeAnswer: body.challengeAnswer ?? 'No',
+  }
+}
+
 async function unlockGate(baseUrl, slug, body, requestHeaders, expectedStatus) {
+  const requestBody = await buildUnlockRequestBody(baseUrl, slug, body, requestHeaders)
   const { response, payload } = await requestJson(baseUrl, `/api/gates/${slug}/unlock`, {
     method: 'POST',
-    body: JSON.stringify(body),
+    body: JSON.stringify(requestBody),
   }, requestHeaders)
 
   if (response.status === 429 && payload?.error === 'rate_limited') {
@@ -244,6 +316,7 @@ async function main() {
   const requestHeaders = {
     'user-agent': `${SMOKE_USER_AGENT_PREFIX}${createRunId()}`,
   }
+  const adminApiKey = configEnv.GATELET_ADMIN_API_KEY?.trim() || ''
   const createCaptchaToken = options.createCaptchaToken
   const failureRedirectUrl = joinUrl(baseUrl, '/denied')
   const sharedPassword = 'smoke-password-123'
@@ -367,34 +440,43 @@ async function main() {
   )
   assertFailedUnlock(failedAfterReset, revealSlug, 'Failed unlock after successful reset', undefined)
 
-  logStep(`Creating redirect gate ${redirectSlug}`)
-  const createdRedirect = await createGate(baseUrl, createGateRequestBody({
-    slug: redirectSlug,
-    mode: 'password',
-    passAction: 'redirect',
-    password: sharedPassword,
-    links: [redirectLink],
-  }), requestHeaders)
-  ensure(createdRedirect.ok === true, `Create gate for ${redirectSlug}: expected ok=true.`)
+  if (adminApiKey) {
+    logStep(`Creating admin redirect gate ${redirectSlug}`)
+    const createdRedirect = await createAdminGate(
+      baseUrl,
+      {
+        slug: redirectSlug,
+        mode: 'password',
+        passAction: 'redirect',
+        password: sharedPassword,
+        links: [redirectLink],
+      },
+      requestHeaders,
+      adminApiKey,
+    )
+    ensure(createdRedirect.ok === true, `Create admin gate for ${redirectSlug}: expected ok=true.`)
 
-  logStep(`Verifying redirect gate metadata for ${redirectSlug}`)
-  const redirectGate = await getGate(baseUrl, redirectSlug, requestHeaders)
-  ensure(redirectGate.passAction === 'redirect', `Get gate metadata for ${redirectSlug}: passAction mismatch.`)
-  ensure(redirectGate.linkCount === 1, `Get gate metadata for ${redirectSlug}: linkCount mismatch.`)
+    logStep(`Verifying redirect gate metadata for ${redirectSlug}`)
+    const redirectGate = await getGate(baseUrl, redirectSlug, requestHeaders)
+    ensure(redirectGate.passAction === 'redirect', `Get gate metadata for ${redirectSlug}: passAction mismatch.`)
+    ensure(redirectGate.linkCount === 1, `Get gate metadata for ${redirectSlug}: linkCount mismatch.`)
 
-  logStep(`Verifying successful redirect unlock for ${redirectSlug}`)
-  const redirected = await unlockGate(
-    baseUrl,
-    redirectSlug,
-    { password: sharedPassword },
-    requestHeaders,
-    200,
-  )
-  ensure(redirected.ok === true, `Successful unlock for ${redirectSlug}: expected ok=true.`)
-  ensure(
-    redirected.redirectUrl === redirectLink,
-    `Successful unlock for ${redirectSlug}: expected redirect URL ${redirectLink}.`,
-  )
+    logStep(`Verifying successful redirect unlock for ${redirectSlug}`)
+    const redirected = await unlockGate(
+      baseUrl,
+      redirectSlug,
+      { password: sharedPassword },
+      requestHeaders,
+      200,
+    )
+    ensure(redirected.ok === true, `Successful unlock for ${redirectSlug}: expected ok=true.`)
+    ensure(
+      redirected.redirectUrl === redirectLink,
+      `Successful unlock for ${redirectSlug}: expected redirect URL ${redirectLink}.`,
+    )
+  } else {
+    logStep('Skipping admin-only redirect smoke check because GATELET_ADMIN_API_KEY is not configured for the smoke runner')
+  }
 
   console.log('Smoke checks passed.')
 }
