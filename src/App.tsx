@@ -1729,6 +1729,7 @@ function GateRouteShell({ slug }: { slug: string }) {
   const requiresPassword = gate?.requiresPassword ?? false
   const requiresCaptcha = gate?.requiresCaptcha ?? false
   const redirectsOnPass = gate?.passAction === 'redirect'
+  const selfReportedAi = challengeAnswer.trim().toLowerCase() === 'yes'
   const turnstileSiteKey = gate?.captchaSiteKey?.trim() ?? ''
   const helperMessage = !requiresCaptcha
     ? ''
@@ -1901,17 +1902,17 @@ function GateRouteShell({ slug }: { slug: string }) {
       return
     }
 
-    if (requiresCaptcha && (!gate.captchaConfigured || !turnstileSiteKey)) {
+    if (!selfReportedAi && requiresCaptcha && (!gate.captchaConfigured || !turnstileSiteKey)) {
       setMessage('CAPTCHA mode is not configured for this gate.')
       return
     }
 
-    if (requiresCaptcha && captchaToken.trim().length === 0) {
+    if (!selfReportedAi && requiresCaptcha && captchaToken.trim().length === 0) {
       setMessage('Complete CAPTCHA first.')
       return
     }
 
-    if (requiresPassword && password.trim().length === 0) {
+    if (!selfReportedAi && requiresPassword && password.trim().length === 0) {
       setMessage('Password required.')
       return
     }
@@ -1992,8 +1993,9 @@ function GateRouteShell({ slug }: { slug: string }) {
     unlockState !== 'submitting' &&
     unlockState !== 'success' &&
     challengeAnswer.trim().length > 0 &&
-    (!requiresCaptcha || Boolean(gate?.captchaConfigured && captchaToken.trim())) &&
-    (!requiresPassword || password.trim().length > 0)
+    (selfReportedAi ||
+      ((!requiresCaptcha || Boolean(gate?.captchaConfigured && captchaToken.trim())) &&
+        (!requiresPassword || password.trim().length > 0)))
   const authTypes = [
     ...(requiresCaptcha ? ['CAPTCHA'] : []),
     ...(requiresPassword ? ['Password'] : []),

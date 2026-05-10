@@ -86,6 +86,22 @@ export async function onRequestPost(context: {
     return errorResponse(400, 'invalid_json', 'Request body must be valid JSON.')
   }
 
+  const challengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : ''
+  const challengeAnswer =
+    typeof body.challengeAnswer === 'string' ? body.challengeAnswer.trim() : ''
+  const normalizedChallengeAnswer = challengeAnswer.toLowerCase()
+
+  if (normalizedChallengeAnswer === 'yes') {
+    await logAccessEvent(db, gate.id, 'fail', context.request)
+
+    return errorResponse(
+      401,
+      'ai_self_reported',
+      'Self-reported AI traffic is sent straight to the denied page.',
+      failureRedirectUrl,
+    )
+  }
+
   if (gate.mode !== 'password') {
     const turnstileSecret = context.env.TURNSTILE_SECRET_KEY?.trim()
 
@@ -145,10 +161,6 @@ export async function onRequestPost(context: {
       )
     }
   }
-
-  const challengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : ''
-  const challengeAnswer =
-    typeof body.challengeAnswer === 'string' ? body.challengeAnswer.trim() : ''
 
   if (!challengeId || !challengeAnswer) {
     const challenge = await issueGateUnlockChallenge(db, gate.id, context.request)

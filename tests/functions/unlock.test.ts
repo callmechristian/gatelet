@@ -224,6 +224,34 @@ describe('onRequestPost unlock failures', () => {
     })
   })
 
+  it('sends self-reported AI traffic straight to the denied page', async () => {
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
+    vi.mocked(gates.readJsonBody).mockResolvedValue({
+      challengeId: 'challenge-1',
+      challengeAnswer: 'Yes',
+    })
+
+    const response = await onRequestPost(createContext())
+    const payload = (await response.json()) as Record<string, unknown>
+
+    expect(response.status).toBe(401)
+    expect(payload).toEqual({
+      ok: false,
+      error: 'ai_self_reported',
+      message: 'Self-reported AI traffic is sent straight to the denied page.',
+      redirectUrl: 'https://gatelet.test/denied',
+    })
+    expect(gates.logAccessEvent).toHaveBeenCalledWith(
+      database,
+      'gate-1',
+      'fail',
+      expect.any(Request),
+    )
+    expect(gates.verifyPassword).not.toHaveBeenCalled()
+    expect(gates.verifyTurnstile).not.toHaveBeenCalled()
+    expect(gates.verifyGateUnlockChallenge).not.toHaveBeenCalled()
+  })
+
   it('reveals links after a valid anti-bot answer', async () => {
     vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
     vi.mocked(gates.readJsonBody).mockResolvedValue({
