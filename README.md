@@ -7,7 +7,7 @@ Gatelet is a deployed Cloudflare-hosted link gate. It lets anyone create a publi
 - Anonymous gate creation with custom or random slugs
 - Public gate routes on the main domain
 - CAPTCHA, password, or combined verification
-- Reveal links after success or redirect immediately on success
+- Reveal links after success, with immediate redirects reserved for admin-created gates
 - Configurable retention windows plus admin-only permanent gates
 - Failed-attempt handling with rate limits and the built-in `/denied` page
 - Privacy, terms, abuse/contact, and support pages

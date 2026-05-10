@@ -8,6 +8,7 @@ import {
   parseGateMode,
   parsePassAction,
   parseRetentionDays,
+  recordCreateAttempt,
   readJsonBody,
   rateLimitResponse,
   type GateletEnv,
@@ -51,6 +52,8 @@ export async function onRequestPost(context: {
     )
   }
 
+  await recordCreateAttempt(db, context.request)
+
   const body = await readJsonBody<CreateGateRequest>(context.request)
 
   if (!body) {
@@ -80,6 +83,14 @@ export async function onRequestPost(context: {
     )
   }
 
+  if (passAction === 'redirect') {
+    return errorResponse(
+      403,
+      'redirect_admin_only',
+      'Immediate redirect is only available for admin-created gates.',
+    )
+  }
+
   const retentionResult = parseRetentionDays(body.retentionDays)
 
   if (!retentionResult.ok) {
@@ -90,14 +101,6 @@ export async function onRequestPost(context: {
 
   if (!linksResult.ok) {
     return errorResponse(400, 'invalid_links', linksResult.message)
-  }
-
-  if (passAction === 'redirect' && linksResult.links.length !== 1) {
-    return errorResponse(
-      400,
-      'invalid_pass_action',
-      'Immediate redirect requires exactly one link.',
-    )
   }
 
   const password = typeof body.password === 'string' ? body.password.trim() : ''

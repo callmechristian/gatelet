@@ -445,6 +445,24 @@ export async function getGateLinks(db: GateletDatabase, gateId: string) {
   return result.results.map((row) => row.destination_url)
 }
 
+export async function recordCreateAttempt(db: GateletDatabase, request: Request) {
+  const fingerprintHash = await getRequestFingerprintHash(request)
+
+  if (!fingerprintHash) {
+    return
+  }
+
+  const userAgent = request.headers.get('user-agent')
+
+  await db
+    .prepare(
+      `INSERT INTO create_attempts (id, fingerprint_hash, user_agent)
+       VALUES (?, ?, ?)`,
+    )
+    .bind(crypto.randomUUID(), fingerprintHash, userAgent)
+    .run()
+}
+
 export async function logAccessEvent(
   db: GateletDatabase,
   gateId: string,
@@ -516,9 +534,8 @@ export async function checkCreateRateLimit(
     }
   }
 
-  const count = await countRecentEventsByFingerprint(
+  const count = await countRecentCreateAttemptsByFingerprint(
     db,
-    'create',
     fingerprintHash,
     settings.createWindowMinutes,
   )
@@ -703,6 +720,24 @@ function parseRateLimitInteger(
   }
 
   return parsed
+}
+
+async function countRecentCreateAttemptsByFingerprint(
+  db: GateletDatabase,
+  fingerprintHash: string,
+  windowMinutes: number,
+) {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS total
+       FROM create_attempts
+       WHERE fingerprint_hash = ?
+         AND datetime(created_at) >= datetime('now', ?)`,
+    )
+    .bind(fingerprintHash, `-${windowMinutes} minutes`)
+    .first<CountRow>()
+
+  return Number(row?.total ?? 0)
 }
 
 async function countRecentEventsByFingerprint(

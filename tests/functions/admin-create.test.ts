@@ -152,4 +152,36 @@ describe('onRequestPost admin gate creation', () => {
 
     expect(response.status).toBe(201)
   })
+
+  it('still allows immediate redirect for admin-created gates', async () => {
+    const { db, insertStatement } = createDatabase()
+
+    vi.mocked(gates.readJsonBody).mockResolvedValue({
+      slug: 'ops-redirect',
+      mode: 'captcha',
+      passAction: 'redirect',
+      links: ['https://example.test/ops-redirect'],
+    })
+
+    const response = await onRequestPost(
+      createContext(db, {}, { authorization: 'Bearer admin-secret' }),
+    )
+    const payload = (await response.json()) as {
+      ok: true
+      gate: {
+        passAction: string
+      }
+    }
+
+    expect(response.status).toBe(201)
+    expect(payload.gate.passAction).toBe('redirect')
+    expect(insertStatement.bind).toHaveBeenCalledWith(
+      expect.any(String),
+      'ops-redirect',
+      'captcha',
+      'redirect',
+      null,
+      1,
+    )
+  })
 })

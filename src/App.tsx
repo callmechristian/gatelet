@@ -172,11 +172,6 @@ const protectionModes = [
   { value: 'captcha_password', label: 'Both' },
 ] satisfies Array<{ value: GateMode; label: string }>
 
-const passActions = [
-  { value: 'reveal', label: 'Reveal links' },
-  { value: 'redirect', label: 'Redirect immediately' },
-] satisfies Array<{ value: PassAction; label: string }>
-
 type RetentionValue = number | 'permanent'
 
 const retentionOptions = [
@@ -984,7 +979,6 @@ function BuilderPage() {
   const [linkInputs, setLinkInputs] = useState(['example.com/invite'])
   const [slug, setSlug] = useState('drop')
   const [mode, setMode] = useState<GateMode>('captcha')
-  const [passAction, setPassAction] = useState<PassAction>('reveal')
   const [retentionDays, setRetentionDays] = useState<RetentionValue>(30)
   const [password, setPassword] = useState('')
   const [slugStatus, setSlugStatus] = useState<
@@ -1024,11 +1018,9 @@ function BuilderPage() {
     : `${getAppOrigin()}/your-gate`
   const gateUrl = createdGate?.url ?? draftGateUrl
   const requiresPassword = mode !== 'captcha'
-  const requiresSingleLink = passAction === 'redirect'
-  const redirectDisabled = enteredLinkInputs.length > 1
+  const passAction: PassAction = 'reveal'
   const canAddMoreLinks = linkInputs.length < MAX_LINKS
   const passwordReady = !requiresPassword || password.trim().length >= 4
-  const passActionReady = !requiresSingleLink || enteredLinkInputs.length === 1
   const createCaptchaRequired = createCaptchaConfigured && createCaptchaSiteKey.length > 0
   const createCaptchaReady = !createCaptchaRequired || createCaptchaToken.trim().length > 0
   const createCaptchaMessage =
@@ -1048,7 +1040,6 @@ function BuilderPage() {
     validLinks.length > 0 &&
     invalidLinks.length === 0 &&
     passwordReady &&
-    passActionReady &&
     createCaptchaConfigState !== 'loading' &&
     createCaptchaReady
 
@@ -1085,10 +1076,6 @@ function BuilderPage() {
 
   function updateLinkInputs(nextLinkInputs: string[]) {
     resetCreationState()
-
-    if (passAction === 'redirect' && getFilledLinks(nextLinkInputs).length > 1) {
-      setPassAction('reveal')
-    }
 
     setLinkInputs(nextLinkInputs)
   }
@@ -1518,43 +1505,13 @@ function BuilderPage() {
             ))}
           </fieldset>
 
-          <fieldset className="modes">
-            <legend>On pass</legend>
-
-            {passActions.map((option) => (
-              (() => {
-                const optionDisabled = option.value === 'redirect' && redirectDisabled
-
-                return (
-              <label
-                key={option.value}
-                className={`mode ${passAction === option.value ? 'mode--active' : ''} ${optionDisabled ? 'mode--disabled' : ''}`}
-              >
-                <input
-                  type="radio"
-                  name="pass-action"
-                  value={option.value}
-                  checked={passAction === option.value}
-                  disabled={optionDisabled}
-                  onChange={() => {
-                    if (optionDisabled) {
-                      return
-                    }
-
-                    resetCreationState()
-                    setPassAction(option.value)
-                  }}
-                />
-                <span>{option.label}</span>
-              </label>
-                )
-              })()
-            ))}
-          </fieldset>
-
-          {redirectDisabled ? (
-            <p className="helper">Automatic redirect is only available for one destination.</p>
-          ) : null}
+          <div className="stack">
+            <p className="caption">On pass</p>
+            <p className="helper">
+              Public gates always reveal links first so visitors can inspect destinations before
+              clicking.
+            </p>
+          </div>
 
           <fieldset className="modes">
             <legend>Keep path for</legend>
@@ -1591,10 +1548,6 @@ function BuilderPage() {
                 {supportGateletCtaLabel}
               </a>
             </div>
-          ) : null}
-
-          {requiresSingleLink ? (
-            <p className="helper">Immediate redirect requires exactly one destination URL.</p>
           ) : null}
 
           {createCaptchaConfigState === 'loading' ? (
@@ -1715,10 +1668,6 @@ function BuilderPage() {
 
           {!passwordReady ? (
             <p className="notice notice--error">Password required for this mode.</p>
-          ) : null}
-
-          {!passActionReady ? (
-            <p className="notice notice--error">Immediate redirect requires exactly one link.</p>
           ) : null}
 
           <ul className="link-list">
@@ -2135,15 +2084,22 @@ function GateRouteShell({ slug }: { slug: string }) {
             </div>
 
             {unlockState === 'success' ? (
-              <ul className="link-list">
-                {links.map((link) => (
-                  <li key={link}>
-                    <a href={link} target="_blank" rel="noreferrer">
-                      {link}
-                    </a>
-                  </li>
-                ))}
-              </ul>
+              <div className="stack">
+                <p className="notice">
+                  Check each destination carefully before clicking. Gatelet reveals what the gate
+                  owner submitted, but does not verify that a link is safe.
+                </p>
+
+                <ul className="link-list">
+                  {links.map((link) => (
+                    <li key={link}>
+                      <a href={link} target="_blank" rel="noreferrer">
+                        {link}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ) : null}
           </>
         ) : null}
