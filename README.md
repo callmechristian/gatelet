@@ -8,13 +8,23 @@ It runs entirely on Cloudflare (Pages, Pages Functions, D1, Turnstile). There ar
 
 Gatelet is not a secure vault or a file host. It is meant for invite links, downloads and similar destinations that should not be handed straight to bots, scrapers and automated AI crawlers.
 
+Gates are friction, not access control. Anyone who gets past the checks, or who guesses a slug, sees the links, and a determined human can always share them. Slugs are public paths (the availability check tells anyone whether a path is taken), so do not put anything behind a gate that you could not live with leaking. Use a long random slug and, for anything sensitive, a long password.
+
 ## How it works
 
-- **Create.** Pick a custom or random slug (3-64 characters), a mode (`captcha`, `password` or `captcha_password`), a retention period and one to five `http`/`https` links. Creation itself is protected by Turnstile when it is configured.
-- **Unlock.** The visitor's Turnstile token is verified server-side against Cloudflare's `siteverify` endpoint. Passwords are at least 8 characters and stored as salted PBKDF2-SHA256 hashes (120,000 iterations). A short "Are you an AI?" prompt is also checked server-side before the links are returned. Links never reach the browser before all checks pass.
+- **Create.** Pick a custom or random slug (3-64 characters), a mode (`captcha`, `password` or `captcha_password`), a retention period and one to five `http`/`https` links. Random slugs are 8 characters drawn with `crypto.getRandomValues`. Creation itself is protected by Turnstile when it is configured.
+- **Unlock.** The visitor's Turnstile token is verified server-side against Cloudflare's `siteverify` endpoint, and the verdict must name this site's hostname and the widget's action (`create` or `unlock`). Passwords are at least 8 characters and stored as salted PBKDF2-SHA256 hashes (120,000 iterations). A short "Are you an AI?" prompt is also checked server-side before the links are returned. Links never reach the browser before all checks pass.
 - **Retention.** Gates expire after 1-365 days (default 30) or can be kept with no expiry date. A gate older than 90 days with no recorded activity in the last 90 days is also deleted. Only gates created through the admin API are exempt from both rules.
-- **Rate limits.** Defaults, configurable in `wrangler.jsonc`: 5 create attempts per client per 60 minutes (failed attempts count), and 8 failed unlocks per gate and client per 15 minutes. After 3 consecutive failures a visitor is sent to the built-in `/denied` page. Clients are identified by a SHA-256 hash of their IP address; raw IPs are not stored.
-- **Optional extras.** A Stripe-backed support page (`/support`) and AdSense slots on `/denied`, each enabled only when its keys are set.
+- **Rate limits.** All limits are per client, where a client is a SHA-256 hash of its IP address (IPv6 addresses are grouped by their /64 network, so rotating addresses inside one network does not help); raw IPs are not stored. Defaults, all configurable in `wrangler.jsonc` or as Pages variables (`.dev.vars.example` lists every name); a value of `0` turns a limit off:
+  - Creating gates: 5 attempts per 60 minutes (failed attempts count). The check and the insert are one atomic statement.
+  - Failed unlocks: 8 per gate and client per 15 minutes. After 3 consecutive failures a visitor is sent to the built-in `/denied` page.
+  - Failed unlocks across all clients: a password-protected gate refuses further unlock attempts for everyone once it has recorded 30 failures in 60 minutes (a rolling window, so it reopens as old failures age out). This stops password guessing from many addresses, and it also means a determined attacker can temporarily lock a gate; that is the trade-off.
+  - Gate lookups and slug availability checks: 60 requests per minute each.
+  - Support page: 30 reads per minute and 10 checkout attempts per 15 minutes.
+- **Housekeeping.** Pages Functions have no scheduler, so expired gates, old events, stale counters and old create attempts are cleaned up by whichever request arrives first after `GATELET_CLEANUP_INTERVAL_MINUTES` (default 15). An expired gate is invisible immediately and its path is freed as soon as someone creates it again. Access events are kept for 90 days.
+- **Anti-bot question.** The "Are you an AI?" prompt always expects "No" and is a light joke on top of the real protections (Turnstile, password, rate limits), not a security control.
+- **Optional extras.** A Stripe-backed support page (`/support`) and AdSense slots on `/denied`, each enabled only when its keys are set. The support page's funding meter lists a year of Stripe payments, so the result is cached in D1 for `GATELET_SUPPORT_CACHE_MINUTES` (default 15) and a Stripe outage keeps the last good value. Stripe error text is logged, never returned to visitors.
+- **Response headers.** `public/_headers` sets `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and `Content-Security-Policy: frame-ancestors 'none'`. There is intentionally no full CSP, because Turnstile, Stripe and AdSense load third-party scripts and frames.
 
 ## Stack
 
@@ -43,7 +53,7 @@ npm run smoke:prodlike:local     # builds, runs a production-like preview and wa
 ## Deploy your own
 
 1. Create a D1 database: `npx wrangler d1 create gatelet`, then put its ID in `wrangler.jsonc` in place of the one there.
-2. Apply the schema: `npm run db:migrate:prod`.
+2. Apply the schema: `npm run db:migrate:prod`. Apply new migrations before deploying code that needs them; the code degrades safely (limits and caches switch off) if a table is missing, but nothing is protected until the migration is applied.
 3. Create a Turnstile widget and set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` as Pages secrets.
 4. Optional: `GATELET_ADMIN_API_KEY` for `POST /api/gates/admin` (permanent and redirect gates, see `npm run gate:create:permanent -- --help`), the Stripe variables for `/support`, and the AdSense variables for `/denied`. `.dev.vars.example` documents every variable.
 5. Deploy: `npm run deploy:cf`, or connect the repository to Cloudflare Pages.

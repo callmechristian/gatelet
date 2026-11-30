@@ -45,3 +45,32 @@ GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES=60
 # Defaults: 8 per 15 minutes.
 GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX=8
 GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=15
+
+# ── Per-gate failed-unlock lockout ───────────────────────────────────────────
+# Total failed unlocks a password-protected gate accepts from ALL clients
+# together before it refuses attempts until older failures age out of the
+# window. Stops password guessing from many addresses. 0 disables.
+# Defaults: 30 per 60 minutes.
+GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX=30
+GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=60
+
+# ── Lookup, availability and support rate limits ─────────────────────────────
+# Per client (IPv6 by /64) request limits; 0 disables a limit.
+# Defaults: 60/min lookups, 60/min availability, 30/min support reads,
+# 10 support checkouts per 15 minutes.
+GATELET_LOOKUP_RATE_LIMIT_MAX=60
+GATELET_LOOKUP_RATE_LIMIT_WINDOW_MINUTES=1
+GATELET_AVAILABILITY_RATE_LIMIT_MAX=60
+GATELET_AVAILABILITY_RATE_LIMIT_WINDOW_MINUTES=1
+GATELET_SUPPORT_READ_RATE_LIMIT_MAX=30
+GATELET_SUPPORT_READ_RATE_LIMIT_WINDOW_MINUTES=1
+GATELET_SUPPORT_CHECKOUT_RATE_LIMIT_MAX=10
+GATELET_SUPPORT_CHECKOUT_RATE_LIMIT_WINDOW_MINUTES=15
+
+# ── Housekeeping and caching ─────────────────────────────────────────────────
+# Expired data is cleaned up by the first request after this many minutes.
+# Default: 15.
+GATELET_CLEANUP_INTERVAL_MINUTES=15
+# How long the /support funding meter is cached before Stripe is listed again.
+# Default: 15.
+GATELET_SUPPORT_CACHE_MINUTES=15
