@@ -7,7 +7,7 @@ vi.mock('../../lib/gates', async (importOriginal) => {
 
   return {
     ...actual,
-    deleteExpiredGates: vi.fn(),
+    runCleanupIfDue: vi.fn(),
   }
 })
 
@@ -125,7 +125,7 @@ function createContext(
 describe('onRequestPost public gate creation rate limiting', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    vi.mocked(gates.deleteExpiredGates).mockResolvedValue(undefined)
+    vi.mocked(gates.runCleanupIfDue).mockResolvedValue(false)
   })
 
   it('counts invalid create attempts toward the public create rate limit', async () => {
@@ -250,5 +250,35 @@ describe('onRequestPost public gate creation rate limiting', () => {
       message: 'Password must be at least 8 characters.',
     })
     expect(state.createAttempts).toHaveLength(1)
+  })
+
+  it('frees an expired gate that still holds the requested slug before checking availability', async () => {
+    const { db } = createDatabase()
+
+    const response = await onRequestPost(
+      createContext(
+        db,
+        createRequest({
+          slug: 'reused-path',
+          mode: 'captcha',
+          links: ['https://example.test/reused'],
+        }),
+      ),
+    )
+
+    expect(response.status).toBe(201)
+
+    const batches = vi.mocked(db.batch).mock.calls.map(
+      ([statements]) => statements as unknown as MockStatement[],
+    )
+
+    expect(
+      batches[0].some(
+        (statement) =>
+          statement.query.includes('DELETE FROM gates') &&
+          statement.query.includes('expires_at <= CURRENT_TIMESTAMP') &&
+          statement.bindings[0] === 'reused-path',
+      ),
+    ).toBe(true)
   })
 })

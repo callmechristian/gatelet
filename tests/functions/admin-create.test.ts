@@ -7,7 +7,7 @@ vi.mock('../../lib/gates', async (importOriginal) => {
 
   return {
     ...actual,
-    deleteExpiredGates: vi.fn(),
+    runCleanupIfDue: vi.fn(),
     hashPassword: vi.fn(),
     logAccessEvent: vi.fn(),
     readJsonBody: vi.fn(),
@@ -84,7 +84,7 @@ describe('onRequestPost admin gate creation', () => {
   beforeEach(() => {
     vi.resetAllMocks()
 
-    vi.mocked(gates.deleteExpiredGates).mockResolvedValue(undefined)
+    vi.mocked(gates.runCleanupIfDue).mockResolvedValue(false)
     vi.mocked(gates.hashPassword).mockResolvedValue('hashed-password')
     vi.mocked(gates.logAccessEvent).mockResolvedValue(undefined)
     vi.mocked(gates.readJsonBody).mockResolvedValue({

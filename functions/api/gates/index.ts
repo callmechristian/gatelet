@@ -1,6 +1,7 @@
 import {
   checkCreateRateLimit,
-  deleteExpiredGates,
+  deleteExpiredGateBySlug,
+  runCleanupIfDue,
   MIN_PASSWORD_LENGTH,
   errorResponse,
   hashPassword,
@@ -41,7 +42,7 @@ export async function onRequestPost(context: {
     )
   }
 
-  await deleteExpiredGates(db)
+  await runCleanupIfDue(db, context.env)
 
   const createRateLimit = await checkCreateRateLimit(db, context.request, context.env)
 
@@ -139,6 +140,8 @@ export async function onRequestPost(context: {
       return errorResponse(400, 'invalid_captcha', 'CAPTCHA verification failed. Try again.')
     }
   }
+
+  await deleteExpiredGateBySlug(db, slugResult.slug)
 
   const existingGate = await db
     .prepare('SELECT id FROM gates WHERE slug = ? LIMIT 1')

@@ -8,7 +8,7 @@ vi.mock('../../lib/gates', async (importOriginal) => {
   return {
     ...actual,
     checkFailedUnlockRateLimit: vi.fn(),
-    deleteExpiredGates: vi.fn(),
+    runCleanupIfDue: vi.fn(),
     findGateBySlug: vi.fn(),
     getGateLinks: vi.fn(),
     issueGateUnlockChallenge: vi.fn(),
@@ -87,7 +87,7 @@ describe('onRequestPost unlock failures', () => {
       limited: false,
       retryAfterSeconds: 60,
     })
-    vi.mocked(gates.deleteExpiredGates).mockResolvedValue(undefined)
+    vi.mocked(gates.runCleanupIfDue).mockResolvedValue(false)
     vi.mocked(gates.findGateBySlug).mockResolvedValue(captchaGate)
     vi.mocked(gates.getGateLinks).mockResolvedValue(['https://example.test/destination'])
     vi.mocked(gates.issueGateUnlockChallenge).mockResolvedValue(refreshChallenge)

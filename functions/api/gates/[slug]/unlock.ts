@@ -1,6 +1,6 @@
 import {
   checkFailedUnlockRateLimit,
-  deleteExpiredGates,
+  runCleanupIfDue,
   errorResponse,
   findGateBySlug,
   getFailureRedirectUrl,
@@ -41,7 +41,7 @@ export async function onRequestPost(context: {
     )
   }
 
-  await deleteExpiredGates(db)
+  await runCleanupIfDue(db, context.env)
 
   const rawSlug = Array.isArray(context.params.slug)
     ? context.params.slug[0] ?? ''

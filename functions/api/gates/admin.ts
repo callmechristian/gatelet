@@ -1,5 +1,6 @@
 import {
-  deleteExpiredGates,
+  deleteExpiredGateBySlug,
+  runCleanupIfDue,
   errorResponse,
   hashPassword,
   isAdminApiRequestAuthorized,
@@ -35,7 +36,7 @@ export async function onRequestPost(context: {
     )
   }
 
-  await deleteExpiredGates(db)
+  await runCleanupIfDue(db, context.env)
 
   if (!isAdminApiRequestAuthorized(context.request, context.env)) {
     return errorResponse(403, 'admin_forbidden', 'Admin gate creation is not allowed.')
@@ -92,6 +93,8 @@ export async function onRequestPost(context: {
       `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
     )
   }
+
+  await deleteExpiredGateBySlug(db, slugResult.slug)
 
   const existingGate = await db
     .prepare('SELECT id FROM gates WHERE slug = ? LIMIT 1')

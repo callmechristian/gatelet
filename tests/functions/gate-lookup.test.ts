@@ -7,7 +7,7 @@ vi.mock('../../lib/gates', async (importOriginal) => {
 
   return {
     ...actual,
-    deleteExpiredGates: vi.fn(),
+    runCleanupIfDue: vi.fn(),
     findGateBySlug: vi.fn(),
     issueGateUnlockChallenge: vi.fn(),
     normalizeSlug: vi.fn(),
@@ -53,7 +53,7 @@ describe('onRequestGet gate lookup', () => {
   beforeEach(() => {
     vi.resetAllMocks()
 
-    vi.mocked(gates.deleteExpiredGates).mockResolvedValue(undefined)
+    vi.mocked(gates.runCleanupIfDue).mockResolvedValue(false)
     vi.mocked(gates.findGateBySlug).mockResolvedValue(gate)
     vi.mocked(gates.issueGateUnlockChallenge).mockResolvedValue({
       id: 'challenge-1',

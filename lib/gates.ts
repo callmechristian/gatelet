@@ -9,7 +9,13 @@ type D1PreparedStatement = {
   bind(...values: unknown[]): D1PreparedStatement
   first<T = Record<string, unknown>>(): Promise<T | null>
   all<T = Record<string, unknown>>(): Promise<D1QueryResult<T>>
-  run(): Promise<unknown>
+  run(): Promise<D1RunResult>
+}
+
+type D1RunResult = {
+  meta?: {
+    changes?: number
+  }
 }
 
 export type GateletDatabase = {
@@ -23,6 +29,7 @@ export type GateletEnv = {
   GATELET_ADSENSE_DENIED_PRIMARY_SLOT?: string
   GATELET_ADSENSE_DENIED_SECONDARY_SLOT?: string
   GATELET_DB?: GateletDatabase
+  GATELET_CLEANUP_INTERVAL_MINUTES?: string
   GATELET_CREATE_RATE_LIMIT_MAX?: string
   GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
@@ -119,6 +126,12 @@ const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX = 8
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
 const FAILURE_REDIRECT_CONSECUTIVE_THRESHOLD = 3
 const GATE_UNLOCK_CHALLENGE_WINDOW_MINUTES = 10
+const DEFAULT_CLEANUP_INTERVAL_MINUTES = 15
+const CLEANUP_MARKER_KEY = 'last_cleanup'
+const MIN_ATTEMPT_RETENTION_MINUTES = 24 * 60
+const MAX_REQUEST_WINDOW_MINUTES = 24 * 60
+const REQUEST_COUNTER_RETENTION_SECONDS = 2 * 24 * 60 * 60
+const SUPPORT_CACHE_RETENTION_SECONDS = 7 * 24 * 60 * 60
 const DEFAULT_RETENTION_DAYS = 30
 const PERMANENT_RETENTION_VALUE = 'permanent'
 const INACTIVE_GATE_CLEANUP_DAYS = 90
@@ -385,7 +398,9 @@ export async function verifyPassword(password: string, storedHash: string | null
   return constantTimeEqual(expectedHash, actualHash)
 }
 
-export async function deleteExpiredGates(db: GateletDatabase) {
+export async function deleteExpiredGates(db: GateletDatabase, env: GateletEnv = {}) {
+  const settings = getRateLimitSettings(env)
+  const nowSeconds = Math.floor(Date.now() / 1000)
   const expiredOrInactiveGateIdsQuery =
     `SELECT id
      FROM gates
@@ -417,6 +432,112 @@ export async function deleteExpiredGates(db: GateletDatabase) {
       `DELETE FROM gates
        WHERE id IN (${expiredOrInactiveGateIdsQuery})`,
     ),
+    db.prepare(
+      `DELETE FROM gate_unlock_challenges
+       WHERE expires_at <= CURRENT_TIMESTAMP`,
+    ),
+    db
+      .prepare(
+        `DELETE FROM create_attempts
+         WHERE created_at < datetime('now', ?)`,
+      )
+      .bind(`-${Math.max(settings.createWindowMinutes, MIN_ATTEMPT_RETENTION_MINUTES)} minutes`),
+    // Events older than the inactivity window can no longer keep a gate alive.
+    db.prepare(
+      `DELETE FROM access_events
+       WHERE created_at < datetime('now', '-${INACTIVE_GATE_CLEANUP_DAYS} days')`,
+    ),
+    db
+      .prepare(
+        `DELETE FROM request_counters
+         WHERE window_start < ?`,
+      )
+      .bind(nowSeconds - REQUEST_COUNTER_RETENTION_SECONDS),
+    db
+      .prepare(
+        `DELETE FROM support_cache
+         WHERE fetched_at < ?`,
+      )
+      .bind(nowSeconds - SUPPORT_CACHE_RETENTION_SECONDS),
+  ])
+}
+
+/**
+ * Pages Functions have no cron, so cleanup piggybacks on requests but runs at
+ * most once per interval. A cheap read decides whether it is due; one atomic
+ * upsert lets exactly one request claim the run.
+ */
+export async function runCleanupIfDue(db: GateletDatabase, env: GateletEnv) {
+  try {
+    const intervalSeconds =
+      parseRateLimitInteger(
+        env.GATELET_CLEANUP_INTERVAL_MINUTES,
+        DEFAULT_CLEANUP_INTERVAL_MINUTES,
+        1,
+        MAX_REQUEST_WINDOW_MINUTES,
+      ) * 60
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const marker = await db
+      .prepare('SELECT value FROM maintenance_state WHERE key = ? LIMIT 1')
+      .bind(CLEANUP_MARKER_KEY)
+      .first<{ value: string }>()
+
+    if (marker && nowSeconds - Number(marker.value) < intervalSeconds) {
+      return false
+    }
+
+    const claimed = await db
+      .prepare(
+        `INSERT INTO maintenance_state (key, value)
+         VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+         WHERE CAST(maintenance_state.value AS INTEGER) <= ?
+         RETURNING key`,
+      )
+      .bind(CLEANUP_MARKER_KEY, String(nowSeconds), nowSeconds - intervalSeconds)
+      .first<{ key: string }>()
+
+    if (!claimed) {
+      return false
+    }
+
+    await deleteExpiredGates(db, env)
+
+    return true
+  } catch (error) {
+    console.error('Gatelet cleanup failed', error)
+    return false
+  }
+}
+
+/**
+ * Cleanup runs only periodically, so an expired gate can still hold its slug.
+ * Free that one slug right before it is reused.
+ */
+export async function deleteExpiredGateBySlug(db: GateletDatabase, slug: string) {
+  const expiredGateIdQuery =
+    `SELECT id
+     FROM gates
+     WHERE slug = ?
+       AND is_admin_permanent = 0
+       AND expires_at IS NOT NULL
+       AND expires_at <= CURRENT_TIMESTAMP`
+
+  await db.batch([
+    db.prepare(`DELETE FROM gate_links WHERE gate_id IN (${expiredGateIdQuery})`).bind(slug),
+    db.prepare(`DELETE FROM access_events WHERE gate_id IN (${expiredGateIdQuery})`).bind(slug),
+    db
+      .prepare(`DELETE FROM gate_unlock_challenges WHERE gate_id IN (${expiredGateIdQuery})`)
+      .bind(slug),
+    db
+      .prepare(
+        `DELETE FROM gates
+         WHERE slug = ?
+           AND is_admin_permanent = 0
+           AND expires_at IS NOT NULL
+           AND expires_at <= CURRENT_TIMESTAMP`,
+      )
+      .bind(slug),
   ])
 }
 
@@ -507,10 +628,6 @@ export async function issueGateUnlockChallenge(
         .bind(gateId)
 
   await db.batch([
-    db.prepare(
-      `DELETE FROM gate_unlock_challenges
-       WHERE expires_at <= CURRENT_TIMESTAMP`,
-    ),
     clearPreviousChallenge,
     db
       .prepare(
@@ -857,6 +974,7 @@ function parseRateLimitInteger(
   value: string | undefined,
   fallback: number,
   minimum: number,
+  maximum = Number.MAX_SAFE_INTEGER,
 ) {
   if (!value) {
     return fallback
@@ -864,7 +982,7 @@ function parseRateLimitInteger(
 
   const parsed = Number(value.trim())
 
-  if (!Number.isInteger(parsed) || parsed < minimum) {
+  if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) {
     return fallback
   }
 
