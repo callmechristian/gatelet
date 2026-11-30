@@ -8,6 +8,7 @@ vi.mock('../../lib/gates', async (importOriginal) => {
   return {
     ...actual,
     checkFailedUnlockRateLimit: vi.fn(),
+    checkGateFailureLockout: vi.fn(),
     runCleanupIfDue: vi.fn(),
     findGateBySlug: vi.fn(),
     getGateLinks: vi.fn(),
@@ -86,6 +87,10 @@ describe('onRequestPost unlock failures', () => {
     vi.mocked(gates.checkFailedUnlockRateLimit).mockResolvedValue({
       limited: false,
       retryAfterSeconds: 60,
+    })
+    vi.mocked(gates.checkGateFailureLockout).mockResolvedValue({
+      limited: false,
+      retryAfterSeconds: 3600,
     })
     vi.mocked(gates.runCleanupIfDue).mockResolvedValue(false)
     vi.mocked(gates.findGateBySlug).mockResolvedValue(captchaGate)
@@ -182,6 +187,44 @@ describe('onRequestPost unlock failures', () => {
       message: 'Too many failed attempts for this gate. Try again later.',
       redirectUrl: 'https://gatelet.test/denied',
     })
+  })
+
+  it('locks a password gate for everyone once its total failures hit the cap', async () => {
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
+    vi.mocked(gates.checkGateFailureLockout).mockResolvedValue({
+      limited: true,
+      retryAfterSeconds: 3600,
+    })
+
+    const response = await onRequestPost(createContext())
+    const payload = (await response.json()) as Record<string, unknown>
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Retry-After')).toBe('3600')
+    expect(payload).toEqual({
+      ok: false,
+      error: 'rate_limited',
+      message: 'Too many failed attempts for this gate. Try again later.',
+    })
+    expect(gates.checkGateFailureLockout).toHaveBeenCalledWith(
+      database,
+      'gate-1',
+      expect.any(Object),
+    )
+    expect(gates.readJsonBody).not.toHaveBeenCalled()
+    expect(gates.verifyPassword).not.toHaveBeenCalled()
+  })
+
+  it('does not apply the password-guessing lockout to captcha-only gates', async () => {
+    vi.mocked(gates.checkGateFailureLockout).mockResolvedValue({
+      limited: true,
+      retryAfterSeconds: 3600,
+    })
+
+    const response = await onRequestPost(createContext())
+
+    expect(response.status).toBe(401)
+    expect(gates.checkGateFailureLockout).not.toHaveBeenCalled()
   })
 
   it('requires the anti-bot challenge before unlocking', async () => {

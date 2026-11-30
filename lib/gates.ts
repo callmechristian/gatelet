@@ -33,6 +33,8 @@ export type GateletEnv = {
   GATELET_CREATE_RATE_LIMIT_MAX?: string
   GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
+  GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
+  GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_SUPPORT_CURRENCY?: string
   GATELET_SUPPORT_MONTHLY_COST_CENTS?: string
@@ -97,6 +99,8 @@ type RateLimitSettings = {
   createWindowMinutes: number
   failedUnlockMax: number
   failedUnlockWindowMinutes: number
+  gateFailedUnlockMax: number
+  gateFailedUnlockWindowMinutes: number
 }
 
 export type GateRecord = {
@@ -124,6 +128,8 @@ const DEFAULT_CREATE_RATE_LIMIT_MAX = 5
 const DEFAULT_CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX = 8
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
+const DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX = 30
+const DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 60
 const FAILURE_REDIRECT_CONSECUTIVE_THRESHOLD = 3
 const GATE_UNLOCK_CHALLENGE_WINDOW_MINUTES = 10
 const DEFAULT_CLEANUP_INTERVAL_MINUTES = 15
@@ -821,6 +827,40 @@ export async function checkFailedUnlockRateLimit(
   }
 }
 
+/**
+ * Caps failed unlocks for one gate across every client. Per-client limits do
+ * not stop an attacker who rotates addresses, so once a gate has seen too many
+ * failures in the window it refuses attempts until older failures age out.
+ */
+export async function checkGateFailureLockout(
+  db: GateletDatabase,
+  gateId: string,
+  env: GateletEnv,
+): Promise<RateLimitResult> {
+  const settings = getRateLimitSettings(env)
+  const retryAfterSeconds = settings.gateFailedUnlockWindowMinutes * 60
+
+  if (settings.gateFailedUnlockMax === 0) {
+    return { limited: false, retryAfterSeconds }
+  }
+
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS total
+       FROM access_events
+       WHERE gate_id = ?
+         AND event_type = 'fail'
+         AND created_at >= datetime('now', ?)`,
+    )
+    .bind(gateId, `-${settings.gateFailedUnlockWindowMinutes} minutes`)
+    .first<CountRow>()
+
+  return {
+    limited: Number(row?.total ?? 0) >= settings.gateFailedUnlockMax,
+    retryAfterSeconds,
+  }
+}
+
 export async function shouldRedirectAfterFailedVerification(
   db: GateletDatabase,
   gateId: string,
@@ -922,6 +962,76 @@ function randomIndex(maxExclusive: number) {
   return randomValue[0] % maxExclusive
 }
 
+/**
+ * Collapses an address to the unit rate limits should count. IPv4 stays as is.
+ * IPv6 clients usually control a whole /64, so every address inside it maps to
+ * the same value; otherwise rotating addresses would reset every limit.
+ */
+export function normalizeClientIp(rawIp: string) {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0]
+
+  if (!ip.includes(':')) {
+    return ip
+  }
+
+  const groups = expandIpv6(ip)
+
+  if (!groups) {
+    return ip
+  }
+
+  const isIpv4Mapped =
+    groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff
+
+  if (isIpv4Mapped) {
+    return [groups[6] >> 8, groups[6] & 255, groups[7] >> 8, groups[7] & 255].join('.')
+  }
+
+  return `v6/64:${groups
+    .slice(0, 4)
+    .map((group) => group.toString(16))
+    .join(':')}`
+}
+
+function expandIpv6(value: string) {
+  let text = value
+  const ipv4Tail = text.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+
+  if (ipv4Tail) {
+    const octets = ipv4Tail.slice(1).map(Number)
+
+    if (octets.some((octet) => octet > 255)) {
+      return null
+    }
+
+    const high = ((octets[0] << 8) | octets[1]).toString(16)
+    const low = ((octets[2] << 8) | octets[3]).toString(16)
+    text = `${text.slice(0, text.length - ipv4Tail[0].length)}${high}:${low}`
+  }
+
+  const halves = text.split('::')
+
+  if (halves.length > 2) {
+    return null
+  }
+
+  const head = halves[0] ? halves[0].split(':') : []
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  const missing = 8 - head.length - tail.length
+
+  if (halves.length === 1 ? missing !== 0 : missing < 1) {
+    return null
+  }
+
+  const parts = [...head, ...Array<string>(halves.length === 2 ? missing : 0).fill('0'), ...tail]
+
+  if (parts.length !== 8 || !parts.every((part) => /^[0-9a-f]{1,4}$/.test(part))) {
+    return null
+  }
+
+  return parts.map((part) => Number.parseInt(part, 16))
+}
+
 async function getRequestFingerprintHash(request: Request) {
   const forwardedFor = request.headers.get('x-forwarded-for')
   const forwardedIp = forwardedFor?.split(',')[0]?.trim() ?? ''
@@ -932,7 +1042,7 @@ async function getRequestFingerprintHash(request: Request) {
     ''
 
   if (ip) {
-    return digestHex(`ip:${ip}`)
+    return digestHex(`ip:${normalizeClientIp(ip)}`)
   }
 
   const userAgent = request.headers.get('user-agent')?.trim() ?? ''
@@ -965,6 +1075,16 @@ function getRateLimitSettings(env: GateletEnv): RateLimitSettings {
     failedUnlockWindowMinutes: parseRateLimitInteger(
       env.GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
       DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
+      1,
+    ),
+    gateFailedUnlockMax: parseRateLimitInteger(
+      env.GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX,
+      DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX,
+      0,
+    ),
+    gateFailedUnlockWindowMinutes: parseRateLimitInteger(
+      env.GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
+      DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
       1,
     ),
   }

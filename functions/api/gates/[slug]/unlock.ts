@@ -1,5 +1,6 @@
 import {
   checkFailedUnlockRateLimit,
+  checkGateFailureLockout,
   runCleanupIfDue,
   errorResponse,
   findGateBySlug,
@@ -78,6 +79,17 @@ export async function onRequestPost(context: {
       failedUnlockRateLimit.retryAfterSeconds,
       shouldRedirect ? failureRedirectUrl : undefined,
     )
+  }
+
+  if (gate.mode !== 'captcha') {
+    const gateLockout = await checkGateFailureLockout(db, gate.id, context.env)
+
+    if (gateLockout.limited) {
+      return rateLimitResponse(
+        'Too many failed attempts for this gate. Try again later.',
+        gateLockout.retryAfterSeconds,
+      )
+    }
   }
 
   const body = await readJsonBody<UnlockGateRequest>(context.request)
