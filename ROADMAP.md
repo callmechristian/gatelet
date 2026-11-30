@@ -33,7 +33,7 @@ The product starts as a one-page app with two primary flows.
 
 #### 1. Visitor Flow
 
-- Visitor lands on `www.gatelet.com/[name-or-id]`.
+- Visitor lands on `gatelet.app/[name-or-id]`.
 - Page shows the gate challenge for that resource.
 - Challenge options are:
   - CAPTCHA
@@ -48,8 +48,8 @@ The product starts as a one-page app with two primary flows.
 - Clicking it opens the creator form on the same page or in a lightweight modal/section.
 - Creator can paste one or more links as a list.
 - Creator chooses a public access path on the Gatelet domain:
-  - Example: `www.gatelet.com/my-invite`
-  - Example: `www.gatelet.com/a7x9k2`
+  - Example: `gatelet.app/my-invite`
+  - Example: `gatelet.app/a7x9k2`
 - Creator can click a button to generate a random name or ID.
 - Creator selects one protection mode:
   - CAPTCHA

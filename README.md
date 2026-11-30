@@ -1,73 +1,57 @@
 # Gatelet
 
-Gatelet is a deployed Cloudflare-hosted link gate. It lets anyone create a public slug that protects one or more destination links behind CAPTCHA, a password, or both.
+Gatelet puts friction in front of links. Anyone can create a public slug that hides up to five destination links behind a CAPTCHA, a password, or both. Visitors see the links only after they pass the challenge.
 
-## Current Product
+Live: https://gatelet.app
 
-- Anonymous gate creation with custom or random slugs
-- Public gate routes on the main domain
-- CAPTCHA, password, or combined verification
-- Reveal links after success, with immediate redirects reserved for admin-created gates
-- Configurable retention windows plus admin-only permanent gates
-- Failed-attempt handling with rate limits and the built-in `/denied` page
-- Privacy, terms, abuse/contact, and support pages
-- Optional Stripe-backed support checkout and optional AdSense slots on `/denied`
+It runs entirely on Cloudflare (Pages, Pages Functions, D1, Turnstile). There are no accounts.
 
-This is not an account system, a secure vault, or a content-hosting platform. It is a small product for putting friction in front of links and making bots work harder.
+Gatelet is not a secure vault or a file host. It is meant for invite links, downloads and similar destinations that should not be handed straight to bots, scrapers and automated AI crawlers.
+
+## How it works
+
+- **Create.** Pick a custom or random slug (3-64 characters), a mode (`captcha`, `password` or `captcha_password`), a retention period and one to five `http`/`https` links. Creation itself is protected by Turnstile when it is configured.
+- **Unlock.** The visitor's Turnstile token is verified server-side against Cloudflare's `siteverify` endpoint. Passwords are at least 8 characters and stored as salted PBKDF2-SHA256 hashes (120,000 iterations). A short "Are you an AI?" prompt is also checked server-side before the links are returned. Links never reach the browser before all checks pass.
+- **Retention.** Gates expire after 1-365 days (default 30) or can be kept with no expiry date. A gate older than 90 days with no recorded activity in the last 90 days is also deleted. Only gates created through the admin API are exempt from both rules.
+- **Rate limits.** Defaults, configurable in `wrangler.jsonc`: 5 create attempts per client per 60 minutes (failed attempts count), and 8 failed unlocks per gate and client per 15 minutes. After 3 consecutive failures a visitor is sent to the built-in `/denied` page. Clients are identified by a SHA-256 hash of their IP address; raw IPs are not stored.
+- **Optional extras.** A Stripe-backed support page (`/support`) and AdSense slots on `/denied`, each enabled only when its keys are set.
 
 ## Stack
 
-- React 19 + TypeScript + Vite
-- Cloudflare Pages Functions
-- Cloudflare D1
-- Cloudflare Turnstile
-- Wrangler
+React 19, TypeScript and Vite for the single-page app; Cloudflare Pages Functions for the API (`functions/`); Cloudflare D1 (SQLite) for storage (`migrations/`); Cloudflare Turnstile for CAPTCHA; Wrangler for local runtime and deploys; Vitest for tests.
 
-## Commands
+## Run locally
+
+Requires Node.js 22.
 
 ```bash
 npm install
-npm run dev
-npm run build
-npm run test:unit
-npm run lint
-npm run preview:cf
-npm run smoke:prodlike:local
-npm run gate:create:permanent -- --slug evergreen --password replace-me --link https://example.com
-npm run gate:seed:local-dev
-```
-
-## Local Dev
-
-```bash
-npm install
+cp .dev.vars.example .dev.vars   # Turnstile test keys that always pass
 npm run db:migrate:local
-npm run dev
-npm run gate:seed:local-dev
+npm run dev                      # Vite on :5173, Pages Functions on :8788
+npm run gate:seed:local-dev      # creates /dev-gate and prints its password
 ```
 
-- Vite app: `http://127.0.0.1:5173`
-- Local Pages runtime: `http://127.0.0.1:8788`
-- Built production-like preview: `npm run preview:cf`
-- `npm run gate:seed:local-dev` refreshes `/dev-gate` in local D1 and prints both the Vite and Pages URLs plus the local password.
+Checks:
 
-## Runtime Notes
+```bash
+npm run lint
+npm run test:unit
+npm run smoke:prodlike:local     # builds, runs a production-like preview and walks the create/unlock/deny flows
+```
 
-- `GATELET_DB` is required for gate APIs.
-- Public create abuse is explicitly locked at `5` attempts per fingerprint per `60` minutes.
-- Failed unlock abuse is explicitly locked at `8` failures per gate and fingerprint per `15` minutes.
-- CAPTCHA modes require both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
-- Stripe support checkout is enabled only when the Stripe keys and price IDs are configured.
-- The built-in denied page can render AdSense slots when the AdSense env vars are configured.
-- Remote D1 migrations are applied separately with Wrangler when schema changes are ready for production.
+## Deploy your own
 
-## Scope Guardrails
+1. Create a D1 database: `npx wrangler d1 create gatelet`, then put its ID in `wrangler.jsonc` in place of the one there.
+2. Apply the schema: `npm run db:migrate:prod`.
+3. Create a Turnstile widget and set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` as Pages secrets.
+4. Optional: `GATELET_ADMIN_API_KEY` for `POST /api/gates/admin` (permanent and redirect gates, see `npm run gate:create:permanent -- --help`), the Stripe variables for `/support`, and the AdSense variables for `/denied`. `.dev.vars.example` documents every variable.
+5. Deploy: `npm run deploy:cf`, or connect the repository to Cloudflare Pages.
 
-- No accounts
-- No creator dashboard
-- No analytics dashboard
-- No file hosting
-- No custom domains
-- No API product
+Before running a public instance, replace what belongs to gatelet.app: the domain in `index.html`, `lib/metadata.ts` and `src/App.tsx`, the AdSense account tag in `index.html`, the contact addresses on the legal pages in `src/App.tsx`, and the name and logo (see below).
 
-Gatelet should stay focused on anonymous link gating and anti-bot friction.
+## License
+
+The source code is licensed under the GNU Affero General Public License v3.0; see [LICENSE](LICENSE). If you run a modified version as a network service, the AGPL requires you to offer its source to that service's users.
+
+The "Gatelet" name, logo and branding are not licensed under the AGPL. Forks and public instances must use their own name and branding.
