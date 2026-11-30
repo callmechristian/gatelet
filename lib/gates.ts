@@ -145,7 +145,7 @@ const DEFAULT_CREATE_RATE_LIMIT_MAX = 5
 const DEFAULT_CREATE_RATE_LIMIT_WINDOW_MINUTES = 60
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_MAX = 8
 const DEFAULT_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 15
-const DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX = 30
+const DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX = 100
 const DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES = 60
 const FAILURE_REDIRECT_CONSECUTIVE_THRESHOLD = 3
 const GATE_UNLOCK_CHALLENGE_WINDOW_MINUTES = 10
@@ -167,7 +167,7 @@ const REQUEST_RATE_LIMITS: Record<
   lookup: {
     maxKey: 'GATELET_LOOKUP_RATE_LIMIT_MAX',
     windowKey: 'GATELET_LOOKUP_RATE_LIMIT_WINDOW_MINUTES',
-    defaultMax: 60,
+    defaultMax: 300,
     defaultWindowMinutes: 1,
   },
   availability: {
@@ -916,9 +916,11 @@ export async function checkFailedUnlockRateLimit(
 
 /**
  * Fixed-window counter per client (IPv6 grouped by /64) and scope, for
- * endpoints that have no failure signal of their own. One atomic upsert both
- * counts and reads the total. If the counter table is unavailable the request
- * is allowed: availability beats a hard dependency for a friction product.
+ * endpoints that have no failure signal of their own. A client that is already
+ * over the limit is refused from a read alone, so a flood costs reads, not one
+ * D1 write per request. Otherwise one atomic upsert counts the request and
+ * reads the total. If the counter table is unavailable the request is allowed:
+ * availability beats a hard dependency for a friction product.
  */
 export async function checkRequestRateLimit(
   db: GateletDatabase,
@@ -947,21 +949,19 @@ export async function checkRequestRateLimit(
       return { limited: false, retryAfterSeconds: windowSeconds }
     }
 
-    const nowSeconds = Math.floor(Date.now() / 1000)
-    const windowStart = nowSeconds - (nowSeconds % windowSeconds)
-    const row = await db
-      .prepare(
-        `INSERT INTO request_counters (scope_key, window_start, hits)
-         VALUES (?, ?, 1)
-         ON CONFLICT(scope_key, window_start) DO UPDATE SET hits = hits + 1
-         RETURNING hits`,
-      )
-      .bind(`${scope}:${fingerprintHash}`, windowStart)
-      .first<{ hits: number | string }>()
+    const window = getCounterWindow(windowSeconds)
+    const scopeKey = `${scope}:${fingerprintHash}`
+    const current = await readCounter(db, scopeKey, window.start)
+
+    if (current >= max) {
+      return { limited: true, retryAfterSeconds: window.retryAfterSeconds }
+    }
+
+    const hits = await incrementCounter(db, scopeKey, window.start)
 
     return {
-      limited: Number(row?.hits ?? 0) > max,
-      retryAfterSeconds: Math.max(1, windowStart + windowSeconds - nowSeconds),
+      limited: hits > max,
+      retryAfterSeconds: window.retryAfterSeconds,
     }
   } catch (error) {
     console.error('Gatelet request rate limit unavailable', error)
@@ -970,10 +970,78 @@ export async function checkRequestRateLimit(
   }
 }
 
+function getCounterWindow(windowSeconds: number) {
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  const start = nowSeconds - (nowSeconds % windowSeconds)
+
+  return {
+    start,
+    retryAfterSeconds: Math.max(1, start + windowSeconds - nowSeconds),
+  }
+}
+
+async function readCounter(db: GateletDatabase, scopeKey: string, windowStart: number) {
+  const row = await db
+    .prepare(
+      `SELECT hits
+       FROM request_counters
+       WHERE scope_key = ?
+         AND window_start = ?`,
+    )
+    .bind(scopeKey, windowStart)
+    .first<{ hits: number | string }>()
+
+  return Number(row?.hits ?? 0)
+}
+
+async function incrementCounter(db: GateletDatabase, scopeKey: string, windowStart: number) {
+  const row = await db
+    .prepare(
+      `INSERT INTO request_counters (scope_key, window_start, hits)
+       VALUES (?, ?, 1)
+       ON CONFLICT(scope_key, window_start) DO UPDATE SET hits = hits + 1
+       RETURNING hits`,
+    )
+    .bind(scopeKey, windowStart)
+    .first<{ hits: number | string }>()
+
+  return Number(row?.hits ?? 0)
+}
+
+function getGatePasswordFailureKey(gateId: string) {
+  return `gate_pw_fail:${gateId}`
+}
+
 /**
- * Caps failed unlocks for one gate across every client. Per-client limits do
- * not stop an attacker who rotates addresses, so once a gate has seen too many
- * failures in the window it refuses attempts until older failures age out.
+ * Counts one wrong-password guess against a gate. Only real guesses count:
+ * self-reported AI answers and bad CAPTCHA tokens cost the attacker nothing,
+ * so letting them feed the lockout would let one client lock any gate.
+ */
+export async function recordGatePasswordFailure(
+  db: GateletDatabase,
+  gateId: string,
+  env: GateletEnv,
+) {
+  const settings = getRateLimitSettings(env)
+
+  if (settings.gateFailedUnlockMax === 0) {
+    return
+  }
+
+  try {
+    const window = getCounterWindow(settings.gateFailedUnlockWindowMinutes * 60)
+
+    await incrementCounter(db, getGatePasswordFailureKey(gateId), window.start)
+  } catch (error) {
+    console.error('Gatelet gate failure counter unavailable', error)
+  }
+}
+
+/**
+ * Caps wrong-password guesses for one gate across every client. Per-client
+ * limits do not stop an attacker who rotates addresses, so once a gate has seen
+ * GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX wrong passwords in the current
+ * window it refuses unlock attempts until the next window starts.
  */
 export async function checkGateFailureLockout(
   db: GateletDatabase,
@@ -981,26 +1049,23 @@ export async function checkGateFailureLockout(
   env: GateletEnv,
 ): Promise<RateLimitResult> {
   const settings = getRateLimitSettings(env)
-  const retryAfterSeconds = settings.gateFailedUnlockWindowMinutes * 60
+  const window = getCounterWindow(settings.gateFailedUnlockWindowMinutes * 60)
 
   if (settings.gateFailedUnlockMax === 0) {
-    return { limited: false, retryAfterSeconds }
+    return { limited: false, retryAfterSeconds: window.retryAfterSeconds }
   }
 
-  const row = await db
-    .prepare(
-      `SELECT COUNT(*) AS total
-       FROM access_events
-       WHERE gate_id = ?
-         AND event_type = 'fail'
-         AND created_at >= datetime('now', ?)`,
-    )
-    .bind(gateId, `-${settings.gateFailedUnlockWindowMinutes} minutes`)
-    .first<CountRow>()
+  try {
+    const failures = await readCounter(db, getGatePasswordFailureKey(gateId), window.start)
 
-  return {
-    limited: Number(row?.total ?? 0) >= settings.gateFailedUnlockMax,
-    retryAfterSeconds,
+    return {
+      limited: failures >= settings.gateFailedUnlockMax,
+      retryAfterSeconds: window.retryAfterSeconds,
+    }
+  } catch (error) {
+    console.error('Gatelet gate failure lockout unavailable', error)
+
+    return { limited: false, retryAfterSeconds: window.retryAfterSeconds }
   }
 }
 
@@ -1229,6 +1294,7 @@ function getRateLimitSettings(env: GateletEnv): RateLimitSettings {
       env.GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
       DEFAULT_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES,
       1,
+      MAX_REQUEST_WINDOW_MINUTES,
     ),
   }
 }

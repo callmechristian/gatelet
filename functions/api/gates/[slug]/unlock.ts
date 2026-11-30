@@ -10,6 +10,7 @@ import {
   logAccessEvent,
   normalizeSlug,
   readJsonBody,
+  recordGatePasswordFailure,
   rateLimitResponse,
   shouldRedirectAfterFailedVerification,
   verifyGateUnlockChallenge,
@@ -160,6 +161,7 @@ export async function onRequestPost(context: {
     const passwordValid = await verifyPassword(password, gate.passwordHash)
 
     if (!passwordValid) {
+      await recordGatePasswordFailure(db, gate.id, context.env)
       await logAccessEvent(db, gate.id, 'fail', context.request)
       const shouldRedirect = await shouldRedirectAfterFailedVerification(
         db,

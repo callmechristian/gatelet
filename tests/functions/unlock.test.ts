@@ -16,6 +16,7 @@ vi.mock('../../lib/gates', async (importOriginal) => {
     logAccessEvent: vi.fn(),
     normalizeSlug: vi.fn(),
     readJsonBody: vi.fn(),
+    recordGatePasswordFailure: vi.fn(),
     shouldRedirectAfterFailedVerification: vi.fn(),
     verifyGateUnlockChallenge: vi.fn(),
     verifyPassword: vi.fn(),
@@ -92,6 +93,7 @@ describe('onRequestPost unlock failures', () => {
       limited: false,
       retryAfterSeconds: 3600,
     })
+    vi.mocked(gates.recordGatePasswordFailure).mockResolvedValue(undefined)
     vi.mocked(gates.runCleanupIfDue).mockResolvedValue(false)
     vi.mocked(gates.findGateBySlug).mockResolvedValue(captchaGate)
     vi.mocked(gates.getGateLinks).mockResolvedValue(['https://example.test/destination'])
@@ -213,6 +215,66 @@ describe('onRequestPost unlock failures', () => {
     )
     expect(gates.readJsonBody).not.toHaveBeenCalled()
     expect(gates.verifyPassword).not.toHaveBeenCalled()
+  })
+
+  it('counts wrong passwords toward the gate lockout', async () => {
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
+    vi.mocked(gates.readJsonBody).mockResolvedValue({ password: 'wrong-password' })
+
+    const response = await onRequestPost(createContext())
+
+    expect(response.status).toBe(401)
+    expect(gates.recordGatePasswordFailure).toHaveBeenCalledTimes(1)
+    expect(gates.recordGatePasswordFailure).toHaveBeenCalledWith(
+      database,
+      'gate-1',
+      expect.any(Object),
+    )
+  })
+
+  it('does not count self-reported AI answers toward the gate lockout', async () => {
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(passwordGate)
+    vi.mocked(gates.readJsonBody).mockResolvedValue({
+      challengeId: 'challenge-1',
+      challengeAnswer: 'Yes',
+    })
+
+    const response = await onRequestPost(createContext())
+
+    expect(response.status).toBe(401)
+    // still feeds the per-client limit and the denied-page redirect
+    expect(gates.logAccessEvent).toHaveBeenCalledWith(
+      database,
+      'gate-1',
+      'fail',
+      expect.any(Request),
+    )
+    expect(gates.recordGatePasswordFailure).not.toHaveBeenCalled()
+  })
+
+  it('does not count bad CAPTCHA tokens toward the gate lockout, even on password gates', async () => {
+    const captchaPasswordGate: GateRecord = { ...passwordGate, mode: 'captcha_password' }
+
+    vi.mocked(gates.findGateBySlug).mockResolvedValue(captchaPasswordGate)
+    vi.mocked(gates.readJsonBody).mockResolvedValue({
+      captchaToken: 'garbage',
+      password: 'wrong-password',
+    })
+    vi.mocked(gates.verifyTurnstile).mockResolvedValue(false)
+
+    const response = await onRequestPost(createContext())
+    const payload = (await response.json()) as Record<string, unknown>
+
+    expect(response.status).toBe(401)
+    expect(payload.error).toBe('captcha_invalid')
+    expect(gates.logAccessEvent).toHaveBeenCalledWith(
+      database,
+      'gate-1',
+      'fail',
+      expect.any(Request),
+    )
+    expect(gates.verifyPassword).not.toHaveBeenCalled()
+    expect(gates.recordGatePasswordFailure).not.toHaveBeenCalled()
   })
 
   it('does not apply the password-guessing lockout to captcha-only gates', async () => {

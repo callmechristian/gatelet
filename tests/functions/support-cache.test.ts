@@ -19,6 +19,11 @@ function createFakeDatabase(options: { counterOverride?: number } = {}) {
           return this
         },
         async first() {
+          if (query.includes('SELECT hits')) {
+            const key = `${bindings[0]}|${bindings[1]}`
+            return { hits: options.counterOverride ?? counters.get(key) ?? 0 }
+          }
+
           if (query.includes('INSERT INTO request_counters')) {
             const key = `${bindings[0]}|${bindings[1]}`
             const hits = (counters.get(key) ?? 0) + 1

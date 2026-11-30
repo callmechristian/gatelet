@@ -47,18 +47,19 @@ GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX=8
 GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=15
 
 # ── Per-gate failed-unlock lockout ───────────────────────────────────────────
-# Total failed unlocks a password-protected gate accepts from ALL clients
-# together before it refuses attempts until older failures age out of the
-# window. Stops password guessing from many addresses. 0 disables.
-# Defaults: 30 per 60 minutes.
-GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX=30
+# Total wrong passwords a password-protected gate accepts from ALL clients
+# together in one window before it refuses unlock attempts until the next
+# window. Stops password guessing from many addresses. Bad CAPTCHA tokens and
+# self-reported AI answers do not count. 0 disables.
+# Defaults: 100 per 60 minutes.
+GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX=100
 GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES=60
 
 # ── Lookup, availability and support rate limits ─────────────────────────────
 # Per client (IPv6 by /64) request limits; 0 disables a limit.
-# Defaults: 60/min lookups, 60/min availability, 30/min support reads,
+# Defaults: 300/min lookups, 60/min availability, 30/min support reads,
 # 10 support checkouts per 15 minutes.
-GATELET_LOOKUP_RATE_LIMIT_MAX=60
+GATELET_LOOKUP_RATE_LIMIT_MAX=300
 GATELET_LOOKUP_RATE_LIMIT_WINDOW_MINUTES=1
 GATELET_AVAILABILITY_RATE_LIMIT_MAX=60
 GATELET_AVAILABILITY_RATE_LIMIT_WINDOW_MINUTES=1

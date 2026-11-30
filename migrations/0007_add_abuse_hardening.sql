@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS request_counters (
   PRIMARY KEY (scope_key, window_start)
 ) WITHOUT ROWID;
 
+CREATE INDEX IF NOT EXISTS idx_request_counters_window_start
+  ON request_counters(window_start);
+
 -- Marker rows for work that must run at most once per interval (cleanup).
 CREATE TABLE IF NOT EXISTS maintenance_state (
   key TEXT PRIMARY KEY,
