@@ -1,13 +1,16 @@
 import {
   runCleanupIfDue,
+  checkRequestRateLimit,
   errorResponse,
   findGateBySlug,
+  rateLimitResponse,
   validateSlug,
   type GateletEnv,
 } from '../../../../lib/gates'
 
 export async function onRequestGet(context: {
   env: GateletEnv
+  request: Request
   params: {
     slug?: string | string[]
   }
@@ -19,6 +22,20 @@ export async function onRequestGet(context: {
       503,
       'database_unavailable',
       'Database binding unavailable. Add GATELET_DB to wrangler.jsonc.',
+    )
+  }
+
+  const availabilityRateLimit = await checkRequestRateLimit(
+    db,
+    context.request,
+    context.env,
+    'availability',
+  )
+
+  if (availabilityRateLimit.limited) {
+    return rateLimitResponse(
+      'Too many availability checks from this client. Try again shortly.',
+      availabilityRateLimit.retryAfterSeconds,
     )
   }
 

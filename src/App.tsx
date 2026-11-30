@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import './App.css'
+import { createRandomSlug } from '../lib/slug'
 import { buildPageMetadata } from '../lib/metadata'
 
 type GateMode = 'captcha' | 'password' | 'captcha_password'
@@ -190,17 +191,6 @@ const retentionOptions = [
   { value: 90, label: '90 days' },
   { value: 'permanent', label: 'Permanent' },
 ] satisfies Array<{ value: RetentionValue; label: string }>
-
-function createRandomSlug() {
-  const alphabet = 'abcdefghijkmnopqrstuvwxyz23456789'
-  let slug = ''
-
-  for (let index = 0; index < 6; index += 1) {
-    slug += alphabet[Math.floor(Math.random() * alphabet.length)]
-  }
-
-  return slug
-}
 
 function normalizeSlug(value: string) {
   return value

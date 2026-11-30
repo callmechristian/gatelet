@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   checkFailedUnlockRateLimit,
   checkGateFailureLockout,
+  checkRequestRateLimit,
   normalizeClientIp,
   shouldRedirectAfterFailedVerification,
   type GateletDatabase,
@@ -186,5 +187,95 @@ describe('checkGateFailureLockout', () => {
       checkGateFailureLockout(db, 'gate-1', { GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX: '0' }),
     ).resolves.toMatchObject({ limited: false })
     expect(statement.first).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('checkRequestRateLimit', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('allows requests up to the limit and refuses the next one', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-05-14T12:00:20Z'))
+    const { db, statement } = createDatabase([])
+    const request = createRequest({ 'cf-connecting-ip': '203.0.113.10' })
+    const env = { GATELET_LOOKUP_RATE_LIMIT_MAX: '3' }
+
+    statement.first.mockResolvedValueOnce({ hits: 3 })
+    await expect(checkRequestRateLimit(db, request, env, 'lookup')).resolves.toEqual({
+      limited: false,
+      retryAfterSeconds: 40,
+    })
+
+    statement.first.mockResolvedValueOnce({ hits: 4 })
+    await expect(checkRequestRateLimit(db, request, env, 'lookup')).resolves.toEqual({
+      limited: true,
+      retryAfterSeconds: 40,
+    })
+
+    const windowStart = Math.floor(Date.parse('2026-05-14T12:00:00Z') / 1000)
+    expect(statement.bind).toHaveBeenCalledWith(expect.stringMatching(/^lookup:/), windowStart)
+  })
+
+  it('keeps separate counters per scope and shares one counter across an IPv6 /64', async () => {
+    const { db, statement } = createDatabase([])
+    statement.first.mockResolvedValue({ hits: 1 })
+
+    await checkRequestRateLimit(
+      db,
+      createRequest({ 'cf-connecting-ip': '2001:db8:1:2::1' }),
+      {},
+      'lookup',
+    )
+    await checkRequestRateLimit(
+      db,
+      createRequest({ 'cf-connecting-ip': '2001:db8:1:2:ffff::2' }),
+      {},
+      'lookup',
+    )
+    await checkRequestRateLimit(
+      db,
+      createRequest({ 'cf-connecting-ip': '2001:db8:1:2::1' }),
+      {},
+      'availability',
+    )
+
+    const keys = statement.bind.mock.calls.map((call) => call[0] as string)
+
+    expect(keys[0]).toBe(keys[1])
+    expect(keys[2]).not.toBe(keys[0])
+    expect(keys[2]).toMatch(/^availability:/)
+  })
+
+  it('can be disabled with 0 and skips the database entirely', async () => {
+    const { db, statement } = createDatabase([])
+
+    await expect(
+      checkRequestRateLimit(
+        db,
+        createRequest({ 'cf-connecting-ip': '203.0.113.10' }),
+        { GATELET_AVAILABILITY_RATE_LIMIT_MAX: '0' },
+        'availability',
+      ),
+    ).resolves.toMatchObject({ limited: false })
+    expect(statement.first).not.toHaveBeenCalled()
+  })
+
+  it('fails open when the counter table is unavailable', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { db, statement } = createDatabase([])
+    statement.first.mockRejectedValue(new Error('no such table: request_counters'))
+
+    await expect(
+      checkRequestRateLimit(
+        db,
+        createRequest({ 'cf-connecting-ip': '203.0.113.10' }),
+        {},
+        'lookup',
+      ),
+    ).resolves.toMatchObject({ limited: false })
+    errorSpy.mockRestore()
   })
 })

@@ -1,10 +1,12 @@
 import {
   runCleanupIfDue,
+  checkRequestRateLimit,
   errorResponse,
   findGateBySlug,
   getFailureRedirectUrl,
   issueGateUnlockChallenge,
   normalizeSlug,
+  rateLimitResponse,
   type GateletEnv,
 } from '../../../lib/gates'
 
@@ -22,6 +24,20 @@ export async function onRequestGet(context: {
       503,
       'database_unavailable',
       'Database binding unavailable. Add GATELET_DB to wrangler.jsonc.',
+    )
+  }
+
+  const lookupRateLimit = await checkRequestRateLimit(
+    db,
+    context.request,
+    context.env,
+    'lookup',
+  )
+
+  if (lookupRateLimit.limited) {
+    return rateLimitResponse(
+      'Too many lookups from this client. Try again shortly.',
+      lookupRateLimit.retryAfterSeconds,
     )
   }
 

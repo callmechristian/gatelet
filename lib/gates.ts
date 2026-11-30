@@ -33,10 +33,18 @@ export type GateletEnv = {
   GATELET_CREATE_RATE_LIMIT_MAX?: string
   GATELET_CREATE_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
+  GATELET_AVAILABILITY_RATE_LIMIT_MAX?: string
+  GATELET_AVAILABILITY_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_MAX?: string
   GATELET_GATE_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_FAILED_UNLOCK_RATE_LIMIT_WINDOW_MINUTES?: string
+  GATELET_LOOKUP_RATE_LIMIT_MAX?: string
+  GATELET_LOOKUP_RATE_LIMIT_WINDOW_MINUTES?: string
+  GATELET_SUPPORT_CHECKOUT_RATE_LIMIT_MAX?: string
+  GATELET_SUPPORT_CHECKOUT_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_SUPPORT_CURRENCY?: string
+  GATELET_SUPPORT_READ_RATE_LIMIT_MAX?: string
+  GATELET_SUPPORT_READ_RATE_LIMIT_WINDOW_MINUTES?: string
   GATELET_SUPPORT_MONTHLY_COST_CENTS?: string
   STRIPE_PUBLISHABLE_KEY?: string
   STRIPE_SECRET_KEY?: string
@@ -94,6 +102,12 @@ type RateLimitResult = {
   retryAfterSeconds: number
 }
 
+export type RequestRateLimitScope =
+  | 'lookup'
+  | 'availability'
+  | 'support_read'
+  | 'support_checkout'
+
 type RateLimitSettings = {
   createMax: number
   createWindowMinutes: number
@@ -138,6 +152,40 @@ const MIN_ATTEMPT_RETENTION_MINUTES = 24 * 60
 const MAX_REQUEST_WINDOW_MINUTES = 24 * 60
 const REQUEST_COUNTER_RETENTION_SECONDS = 2 * 24 * 60 * 60
 const SUPPORT_CACHE_RETENTION_SECONDS = 7 * 24 * 60 * 60
+const REQUEST_RATE_LIMITS: Record<
+  RequestRateLimitScope,
+  {
+    maxKey: keyof GateletEnv
+    windowKey: keyof GateletEnv
+    defaultMax: number
+    defaultWindowMinutes: number
+  }
+> = {
+  lookup: {
+    maxKey: 'GATELET_LOOKUP_RATE_LIMIT_MAX',
+    windowKey: 'GATELET_LOOKUP_RATE_LIMIT_WINDOW_MINUTES',
+    defaultMax: 60,
+    defaultWindowMinutes: 1,
+  },
+  availability: {
+    maxKey: 'GATELET_AVAILABILITY_RATE_LIMIT_MAX',
+    windowKey: 'GATELET_AVAILABILITY_RATE_LIMIT_WINDOW_MINUTES',
+    defaultMax: 60,
+    defaultWindowMinutes: 1,
+  },
+  support_read: {
+    maxKey: 'GATELET_SUPPORT_READ_RATE_LIMIT_MAX',
+    windowKey: 'GATELET_SUPPORT_READ_RATE_LIMIT_WINDOW_MINUTES',
+    defaultMax: 30,
+    defaultWindowMinutes: 1,
+  },
+  support_checkout: {
+    maxKey: 'GATELET_SUPPORT_CHECKOUT_RATE_LIMIT_MAX',
+    windowKey: 'GATELET_SUPPORT_CHECKOUT_RATE_LIMIT_WINDOW_MINUTES',
+    defaultMax: 10,
+    defaultWindowMinutes: 15,
+  },
+}
 const DEFAULT_RETENTION_DAYS = 30
 const PERMANENT_RETENTION_VALUE = 'permanent'
 const INACTIVE_GATE_CLEANUP_DAYS = 90
@@ -824,6 +872,62 @@ export async function checkFailedUnlockRateLimit(
   return {
     limited: count >= settings.failedUnlockMax,
     retryAfterSeconds: settings.failedUnlockWindowMinutes * 60,
+  }
+}
+
+/**
+ * Fixed-window counter per client (IPv6 grouped by /64) and scope, for
+ * endpoints that have no failure signal of their own. One atomic upsert both
+ * counts and reads the total. If the counter table is unavailable the request
+ * is allowed: availability beats a hard dependency for a friction product.
+ */
+export async function checkRequestRateLimit(
+  db: GateletDatabase,
+  request: Request,
+  env: GateletEnv,
+  scope: RequestRateLimitScope,
+): Promise<RateLimitResult> {
+  const definition = REQUEST_RATE_LIMITS[scope]
+  const max = parseRateLimitInteger(env[definition.maxKey], definition.defaultMax, 0)
+  const windowMinutes = parseRateLimitInteger(
+    env[definition.windowKey],
+    definition.defaultWindowMinutes,
+    1,
+    MAX_REQUEST_WINDOW_MINUTES,
+  )
+  const windowSeconds = windowMinutes * 60
+
+  if (max === 0) {
+    return { limited: false, retryAfterSeconds: windowSeconds }
+  }
+
+  try {
+    const fingerprintHash = await getRequestFingerprintHash(request)
+
+    if (!fingerprintHash) {
+      return { limited: false, retryAfterSeconds: windowSeconds }
+    }
+
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const windowStart = nowSeconds - (nowSeconds % windowSeconds)
+    const row = await db
+      .prepare(
+        `INSERT INTO request_counters (scope_key, window_start, hits)
+         VALUES (?, ?, 1)
+         ON CONFLICT(scope_key, window_start) DO UPDATE SET hits = hits + 1
+         RETURNING hits`,
+      )
+      .bind(`${scope}:${fingerprintHash}`, windowStart)
+      .first<{ hits: number | string }>()
+
+    return {
+      limited: Number(row?.hits ?? 0) > max,
+      retryAfterSeconds: Math.max(1, windowStart + windowSeconds - nowSeconds),
+    }
+  } catch (error) {
+    console.error('Gatelet request rate limit unavailable', error)
+
+    return { limited: false, retryAfterSeconds: windowSeconds }
   }
 }
 
