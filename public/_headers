@@ -1,0 +1,8 @@
+# Applied to every static response, including the HTML shell the SPA is served from.
+# Deliberately no full Content-Security-Policy: Turnstile, Stripe (embedded
+# checkout and redirects) and AdSense load third-party scripts and frames that
+# a strict policy would break. frame-ancestors alone stops clickjacking.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: frame-ancestors 'none'

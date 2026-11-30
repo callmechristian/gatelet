@@ -158,8 +158,8 @@ const SUPPORT_CACHE_RETENTION_SECONDS = 7 * 24 * 60 * 60
 const REQUEST_RATE_LIMITS: Record<
   RequestRateLimitScope,
   {
-    maxKey: keyof GateletEnv
-    windowKey: keyof GateletEnv
+    maxKey: Exclude<keyof GateletEnv, 'GATELET_DB'>
+    windowKey: Exclude<keyof GateletEnv, 'GATELET_DB'>
     defaultMax: number
     defaultWindowMinutes: number
   }
