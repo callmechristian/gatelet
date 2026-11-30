@@ -136,6 +136,7 @@ export async function onRequestPost(context: {
       turnstileSecret,
       captchaToken,
       context.request,
+      'unlock',
     )
 
     if (!captchaValid) {

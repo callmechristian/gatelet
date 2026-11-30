@@ -38,14 +38,6 @@ function createStatement(
       return this
     },
     async first<T = Record<string, unknown>>() {
-      if (query.includes('FROM create_attempts')) {
-        const fingerprintHash = String(this.bindings[0] ?? '')
-
-        return {
-          total: state.createAttempts.filter((entry) => entry === fingerprintHash).length,
-        } as T
-      }
-
       if (query.includes('SELECT id FROM gates WHERE slug = ? LIMIT 1')) {
         const slug = String(this.bindings[0] ?? '')
 
@@ -61,7 +53,18 @@ function createStatement(
     },
     async run() {
       if (query.includes('INSERT INTO create_attempts')) {
-        state.createAttempts.push(String(this.bindings[1] ?? ''))
+        // Mirrors the single conditional INSERT ... SELECT ... WHERE count < max.
+        const fingerprintHash = String(this.bindings[1] ?? '')
+        const max = Number(this.bindings[5])
+        const current = state.createAttempts.filter((entry) => entry === fingerprintHash).length
+
+        if (current >= max) {
+          return { meta: { changes: 0 } }
+        }
+
+        state.createAttempts.push(fingerprintHash)
+
+        return { meta: { changes: 1 } }
       }
 
       return {}

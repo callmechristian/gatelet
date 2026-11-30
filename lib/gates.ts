@@ -94,6 +94,8 @@ type EventTypeRow = {
 
 type TurnstileVerifyResponse = {
   success?: boolean
+  hostname?: string
+  action?: string
 }
 
 type EventType = 'create' | 'pass' | 'fail' | 'reveal'
@@ -260,12 +262,27 @@ export function isAdminApiRequestAuthorized(request: Request, env: GateletEnv) {
   }
 
   const authorization = request.headers.get('authorization')?.trim() ?? ''
+  const providedKey = authorization.startsWith('Bearer ')
+    ? authorization.slice('Bearer '.length).trim()
+    : (request.headers.get('x-gatelet-admin-key')?.trim() ?? '')
 
-  if (authorization.startsWith('Bearer ')) {
-    return authorization.slice('Bearer '.length).trim() === configuredKey
+  return timingSafeStringEqual(providedKey, configuredKey)
+}
+
+/**
+ * Compares in time that depends only on the secret's length, never on how many
+ * leading characters match.
+ */
+function timingSafeStringEqual(provided: string, secret: string) {
+  const providedBytes = encoder.encode(provided)
+  const secretBytes = encoder.encode(secret)
+  let difference = providedBytes.length ^ secretBytes.length
+
+  for (let index = 0; index < secretBytes.length; index += 1) {
+    difference |= (providedBytes[index] ?? 0) ^ secretBytes[index]
   }
 
-  return request.headers.get('x-gatelet-admin-key')?.trim() === configuredKey
+  return difference === 0
 }
 
 export function normalizeSlug(value: string) {
@@ -638,24 +655,6 @@ export async function getGateLinks(db: GateletDatabase, gateId: string) {
   return result.results.map((row) => row.destination_url)
 }
 
-export async function recordCreateAttempt(db: GateletDatabase, request: Request) {
-  const fingerprintHash = await getRequestFingerprintHash(request)
-
-  if (!fingerprintHash) {
-    return
-  }
-
-  const userAgent = request.headers.get('user-agent')
-
-  await db
-    .prepare(
-      `INSERT INTO create_attempts (id, fingerprint_hash, user_agent)
-       VALUES (?, ?, ?)`,
-    )
-    .bind(crypto.randomUUID(), fingerprintHash, userAgent)
-    .run()
-}
-
 export async function issueGateUnlockChallenge(
   db: GateletDatabase,
   gateId: string,
@@ -773,10 +772,19 @@ export async function logAccessEvent(
     .run()
 }
 
+const TURNSTILE_DUMMY_SECRET_PATTERN = /^[123]x0+AA$/
+
+/**
+ * Verifies a Turnstile token with Cloudflare and checks that it was issued for
+ * this site (hostname) and, when given, for the expected widget action.
+ * Cloudflare's documented dummy test secrets always answer with
+ * "example.com", so the hostname check is skipped for those local-dev keys.
+ */
 export async function verifyTurnstile(
   secret: string,
   token: string,
   request: Request,
+  expectedAction?: string,
 ) {
   const ip = request.headers.get('cf-connecting-ip')
   const payload = new FormData()
@@ -800,41 +808,71 @@ export async function verifyTurnstile(
   }
 
   const result = (await response.json()) as TurnstileVerifyResponse
-  return result.success === true
+
+  if (result.success !== true) {
+    return false
+  }
+
+  if (TURNSTILE_DUMMY_SECRET_PATTERN.test(secret)) {
+    return true
+  }
+
+  const expectedHostname = new URL(request.url).hostname.toLowerCase()
+
+  if (result.hostname?.toLowerCase() !== expectedHostname) {
+    return false
+  }
+
+  return !expectedAction || result.action === expectedAction
 }
 
-export async function checkCreateRateLimit(
+/**
+ * Counts this create attempt and enforces the per-client limit in one SQL
+ * statement: the row is inserted only while the client is under the limit, so
+ * concurrent requests cannot all slip past a separate check.
+ */
+export async function reserveCreateAttempt(
   db: GateletDatabase,
   request: Request,
   env: GateletEnv,
 ): Promise<RateLimitResult> {
   const settings = getRateLimitSettings(env)
+  const retryAfterSeconds = settings.createWindowMinutes * 60
 
   if (settings.createMax === 0) {
-    return {
-      limited: false,
-      retryAfterSeconds: settings.createWindowMinutes * 60,
-    }
+    return { limited: false, retryAfterSeconds }
   }
 
   const fingerprintHash = await getRequestFingerprintHash(request)
 
   if (!fingerprintHash) {
-    return {
-      limited: false,
-      retryAfterSeconds: settings.createWindowMinutes * 60,
-    }
+    return { limited: false, retryAfterSeconds }
   }
 
-  const count = await countRecentCreateAttemptsByFingerprint(
-    db,
-    fingerprintHash,
-    settings.createWindowMinutes,
-  )
+  const result = await db
+    .prepare(
+      `INSERT INTO create_attempts (id, fingerprint_hash, user_agent)
+       SELECT ?, ?, ?
+       WHERE (
+         SELECT COUNT(*)
+         FROM create_attempts
+         WHERE fingerprint_hash = ?
+           AND datetime(created_at) >= datetime('now', ?)
+       ) < ?`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      fingerprintHash,
+      request.headers.get('user-agent'),
+      fingerprintHash,
+      `-${settings.createWindowMinutes} minutes`,
+      settings.createMax,
+    )
+    .run()
 
   return {
-    limited: count >= settings.createMax,
-    retryAfterSeconds: settings.createWindowMinutes * 60,
+    limited: result.meta?.changes === 0,
+    retryAfterSeconds,
   }
 }
 
@@ -1212,24 +1250,6 @@ function parseRateLimitInteger(
   }
 
   return parsed
-}
-
-async function countRecentCreateAttemptsByFingerprint(
-  db: GateletDatabase,
-  fingerprintHash: string,
-  windowMinutes: number,
-) {
-  const row = await db
-    .prepare(
-      `SELECT COUNT(*) AS total
-       FROM create_attempts
-       WHERE fingerprint_hash = ?
-         AND datetime(created_at) >= datetime('now', ?)`,
-    )
-    .bind(fingerprintHash, `-${windowMinutes} minutes`)
-    .first<CountRow>()
-
-  return Number(row?.total ?? 0)
 }
 
 async function countRecentEventsByFingerprint(

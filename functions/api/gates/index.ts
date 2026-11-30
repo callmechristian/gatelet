@@ -1,5 +1,4 @@
 import {
-  checkCreateRateLimit,
   deleteExpiredGateBySlug,
   runCleanupIfDue,
   MIN_PASSWORD_LENGTH,
@@ -9,7 +8,7 @@ import {
   parseGateMode,
   parsePassAction,
   parseRetentionDays,
-  recordCreateAttempt,
+  reserveCreateAttempt,
   readJsonBody,
   rateLimitResponse,
   type GateletEnv,
@@ -44,7 +43,7 @@ export async function onRequestPost(context: {
 
   await runCleanupIfDue(db, context.env)
 
-  const createRateLimit = await checkCreateRateLimit(db, context.request, context.env)
+  const createRateLimit = await reserveCreateAttempt(db, context.request, context.env)
 
   if (createRateLimit.limited) {
     return rateLimitResponse(
@@ -52,8 +51,6 @@ export async function onRequestPost(context: {
       createRateLimit.retryAfterSeconds,
     )
   }
-
-  await recordCreateAttempt(db, context.request)
 
   const body = await readJsonBody<CreateGateRequest>(context.request)
 
@@ -134,6 +131,7 @@ export async function onRequestPost(context: {
       createGateCaptchaSecret,
       captchaToken,
       context.request,
+      'create',
     )
 
     if (!captchaValid) {
