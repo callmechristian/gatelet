@@ -1,7 +1,17 @@
-import { errorResponse, type GateletEnv } from '../../lib/gates'
+import {
+  checkRequestRateLimit,
+  errorResponse,
+  rateLimitResponse,
+  type GateletDatabase,
+  type GateletEnv,
+} from '../../lib/gates'
 
 const DEFAULT_SUPPORT_CURRENCY = 'eur'
 const STRIPE_SOURCE_METADATA = 'gatelet_support'
+const DEFAULT_SUPPORT_CACHE_MINUTES = 15
+const MAX_SUPPORT_CACHE_MINUTES = 24 * 60
+const SUPPORT_REFRESH_LOCK_SECONDS = 30
+const SUPPORT_REFRESH_FAILURE_BACKOFF_SECONDS = 60
 
 type SupportConfigPayload = {
   ok: true
@@ -98,6 +108,17 @@ type SupportCheckoutRequest = {
 type HandlerContext = {
   env: GateletEnv
   request?: Request
+}
+
+type SupportSnapshot = {
+  coverage: SupportCoverage | null
+  recurringLabel: string | null
+}
+
+type SupportCacheRow = {
+  payload: string
+  fetched_at: number | string
+  refresh_lock_until: number | string
 }
 
 function getConfiguredPublishableKey(value: string | undefined) {
@@ -489,17 +510,156 @@ async function getSupportCoverage(supportConfig: ReturnType<typeof getSupportCon
   } satisfies SupportCoverage
 }
 
-export async function onRequestGet(context: HandlerContext) {
-  const supportConfig = getSupportConfig(context.env)
+async function loadSupportSnapshot(
+  supportConfig: ReturnType<typeof getSupportConfig>,
+) {
+  let failed = false
   const [coverage, recurringPrice] = await Promise.all([
-    getSupportCoverage(supportConfig).catch(() => null),
+    getSupportCoverage(supportConfig).catch(() => {
+      failed = true
+      return null
+    }),
     supportConfig.secretKey && supportConfig.monthlyPriceId
-      ? getStripePrice(supportConfig.secretKey, supportConfig.monthlyPriceId).catch(() => null)
+      ? getStripePrice(supportConfig.secretKey, supportConfig.monthlyPriceId).catch(() => {
+          failed = true
+          return null
+        })
       : Promise.resolve(null),
   ])
-  const recurringLabel = supportConfig.monthlyAvailable
-    ? getRecurringSupportLabel(recurringPrice)
-    : null
+
+  return {
+    failed,
+    snapshot: {
+      coverage,
+      recurringLabel: supportConfig.monthlyAvailable
+        ? getRecurringSupportLabel(recurringPrice)
+        : null,
+    } satisfies SupportSnapshot,
+  }
+}
+
+function parseSupportSnapshot(payload: string | undefined | null): SupportSnapshot | null {
+  if (!payload) {
+    return null
+  }
+
+  try {
+    const parsed = JSON.parse(payload) as SupportSnapshot
+
+    return parsed && typeof parsed === 'object' && 'coverage' in parsed ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function getSupportCacheSeconds(env: GateletEnv) {
+  const parsed = Number(env.GATELET_SUPPORT_CACHE_MINUTES?.trim() ?? '')
+
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_SUPPORT_CACHE_MINUTES) {
+    return DEFAULT_SUPPORT_CACHE_MINUTES * 60
+  }
+
+  return parsed * 60
+}
+
+/**
+ * Listing a year of Stripe sessions and invoices is expensive, so the result is
+ * shared through D1 for GATELET_SUPPORT_CACHE_MINUTES. One request at a time
+ * wins a short refresh lock; everyone else is served the previous value, and a
+ * Stripe failure keeps the stale value instead of hammering Stripe again.
+ */
+async function getCachedSupportSnapshot(
+  db: GateletDatabase,
+  env: GateletEnv,
+  supportConfig: ReturnType<typeof getSupportConfig>,
+): Promise<SupportSnapshot> {
+  const cacheKey = [
+    'coverage',
+    supportConfig.currency,
+    supportConfig.monthlyCostCents ?? '',
+    supportConfig.monthlyPriceId ?? '',
+    supportConfig.oneTimePriceId ?? '',
+  ].join(':')
+
+  try {
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const row = await db
+      .prepare(
+        `SELECT payload, fetched_at, refresh_lock_until
+         FROM support_cache
+         WHERE cache_key = ?
+         LIMIT 1`,
+      )
+      .bind(cacheKey)
+      .first<SupportCacheRow>()
+    const cached = parseSupportSnapshot(row?.payload)
+
+    if (cached && nowSeconds - Number(row?.fetched_at ?? 0) < getSupportCacheSeconds(env)) {
+      return cached
+    }
+
+    const claimed = await db
+      .prepare(
+        `INSERT INTO support_cache (cache_key, payload, fetched_at, refresh_lock_until)
+         VALUES (?, '', 0, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET refresh_lock_until = excluded.refresh_lock_until
+         WHERE support_cache.refresh_lock_until <= ?
+         RETURNING cache_key`,
+      )
+      .bind(cacheKey, nowSeconds + SUPPORT_REFRESH_LOCK_SECONDS, nowSeconds)
+      .first<{ cache_key: string }>()
+
+    if (!claimed) {
+      return cached ?? { coverage: null, recurringLabel: null }
+    }
+
+    const { failed, snapshot } = await loadSupportSnapshot(supportConfig)
+
+    if (failed) {
+      await db
+        .prepare('UPDATE support_cache SET refresh_lock_until = ? WHERE cache_key = ?')
+        .bind(nowSeconds + SUPPORT_REFRESH_FAILURE_BACKOFF_SECONDS, cacheKey)
+        .run()
+
+      return cached ?? snapshot
+    }
+
+    await db
+      .prepare(
+        `UPDATE support_cache
+         SET payload = ?, fetched_at = ?, refresh_lock_until = 0
+         WHERE cache_key = ?`,
+      )
+      .bind(JSON.stringify(snapshot), nowSeconds, cacheKey)
+      .run()
+
+    return snapshot
+  } catch (error) {
+    console.error('Gatelet support cache unavailable', error)
+
+    return (await loadSupportSnapshot(supportConfig)).snapshot
+  }
+}
+
+export async function onRequestGet(context: HandlerContext) {
+  const db = context.env.GATELET_DB
+
+  if (db && context.request) {
+    const rateLimit = await checkRequestRateLimit(db, context.request, context.env, 'support_read')
+
+    if (rateLimit.limited) {
+      return rateLimitResponse(
+        'Too many requests from this client. Try again shortly.',
+        rateLimit.retryAfterSeconds,
+      )
+    }
+  }
+
+  const supportConfig = getSupportConfig(context.env)
+  const { coverage, recurringLabel } =
+    db && supportConfig.secretKey
+      ? await getCachedSupportSnapshot(db, context.env, supportConfig)
+      : (await loadSupportSnapshot(supportConfig)).snapshot
 
   const payload: SupportConfigPayload = {
     ok: true,
@@ -526,6 +686,24 @@ export async function onRequestGet(context: HandlerContext) {
 export async function onRequestPost(context: HandlerContext) {
   if (!context.request) {
     return errorResponse(500, 'request_unavailable', 'Support checkout request unavailable.')
+  }
+
+  const db = context.env.GATELET_DB
+
+  if (db) {
+    const rateLimit = await checkRequestRateLimit(
+      db,
+      context.request,
+      context.env,
+      'support_checkout',
+    )
+
+    if (rateLimit.limited) {
+      return rateLimitResponse(
+        'Too many checkout attempts from this client. Try again later.',
+        rateLimit.retryAfterSeconds,
+      )
+    }
   }
 
   const body = await readJsonBody(context.request)
@@ -581,12 +759,13 @@ export async function onRequestPost(context: HandlerContext) {
 
     return Response.json(payload)
   } catch (error) {
+    // Stripe's own error text can expose account details; keep it in the logs only.
+    console.error('Gatelet support checkout failed', error)
+
     return errorResponse(
       502,
       'support_checkout_failed',
-      error instanceof Error
-        ? error.message
-        : 'Support checkout could not be created.',
+      'Support checkout could not be created. Try again later.',
     )
   }
 }

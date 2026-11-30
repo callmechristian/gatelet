@@ -397,7 +397,8 @@ describe('support checkout config and session creation', () => {
     expect(body.get('metadata[support_mode]')).toBe('one_time')
   })
 
-  it('surfaces the Stripe error message when checkout session creation fails', async () => {
+  it('returns a generic error and hides the Stripe error message when checkout session creation fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     fetchMock.mockResolvedValue(createJsonResponse({ error: { message: 'No such price.' } }, 400))
 
     const response = await onRequestPost(
@@ -427,7 +428,9 @@ describe('support checkout config and session creation', () => {
     expect(payload).toEqual({
       ok: false,
       error: 'support_checkout_failed',
-      message: 'No such price.',
+      message: 'Support checkout could not be created. Try again later.',
     })
+    expect(JSON.stringify(payload)).not.toContain('No such price')
+    expect(errorSpy).toHaveBeenCalled()
   })
 })
